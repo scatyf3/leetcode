@@ -927,3 +927,6 @@
 {"ts": 1796158409, "date": "2026-12-01", "id": 1131, "field": "familiarity", "from": 4, "to": 3}
 {"ts": 1796160199, "date": "2026-12-01", "id": 1569, "field": "familiarity", "from": 4, "to": 3}
 {"ts": 1796160200, "date": "2026-12-01", "id": 1569, "field": "familiarity", "from": 3, "to": 3.5}
+{"ts": 1796325848, "date": "2026-12-03", "id": 92, "field": "exists", "from": null, "to": true}
+{"ts": 1796327747, "date": "2026-12-03", "id": 92, "field": "familiarity", "from": null, "to": 3}
+{"ts": 1796327764, "date": "2026-12-03", "id": 61, "field": "exists", "from": null, "to": true}
