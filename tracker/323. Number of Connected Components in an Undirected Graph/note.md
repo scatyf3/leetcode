@@ -1,6 +1,11 @@
 # 323. Number of Connected Components in an Undirected Graph
 
+## pass2
+两个卡住的点
+1. given parent数组，怎么判断有几个root => 迭代，看root，存set
+2. 怎么压缩path
 
+## pass1
 想了个傻解法，list of set，不断叠边。但是这个code处理不了「如果一个edge链接了两个set」的情况
 
 这个能理解成build若干tree吗？
