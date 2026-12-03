@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from fetch_desc import FOLDER_RE, fetch, problem_html, slugify
+from fetch_desc import CUSTOM_BASE, FOLDER_RE, fetch, is_custom, problem_html, slugify
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -34,6 +34,9 @@ INDEX_URL = "https://leetcode.com/api/problems/all/"
 INDEX_TTL = 7 * 24 * 3600
 LEVELS = {1: "easy", 2: "medium", 3: "hard"}
 BAD_TITLE_CHARS = re.compile(r"[/\\:*?\"<>|]")
+# "自定义: 标题" / "custom: title" -> 不查 LeetCode, 建一道自定义题(见 create_custom)
+# custom 后面的冒号是必须的: 791 叫 "Custom Sort String", 不能被当成自定义题
+CUSTOM_RE = re.compile(r"^(?:自定义\s*[:：]?|custom\s*[:：])\s*(.+)$", re.I)
 
 
 class ScaffoldError(Exception):
@@ -129,6 +132,9 @@ def resolve(query: str) -> dict:
 # ------------------------------------------------------------------ 建盘 ----
 def create_problem(query: str) -> dict:
     """解析 -> 抓题面 -> 建文件夹。已经有的题原样返回, 一个字节都不改。"""
+    m = CUSTOM_RE.match((query or "").strip())
+    if m:
+        return create_custom(m.group(1))
     row = resolve(query)
     pid, slug = row["id"], row["slug"]
 
@@ -168,10 +174,51 @@ def create_problem(query: str) -> dict:
             "note": "" if (q and q.get("content")) else "题面没抓到(会员题或网络问题), 文件夹已建好"}
 
 
+def next_custom_id() -> int:
+    """已有自定义题的最大编号 + 1。第一道是 CUSTOM_BASE + 1, 看板上显示成 C1。"""
+    used = []
+    for p in REPO.iterdir():
+        m = FOLDER_RE.match(p.name) if p.is_dir() else None
+        if m and is_custom(int(m.group(1))):
+            used.append(int(m.group(1)))
+    return max(used, default=CUSTOM_BASE) + 1
+
+
+def create_custom(title: str, url: str = "", source: str = "", difficulty: str = "") -> dict:
+    """LeetCode 上没有的题(面试原题、别的平台的题): 不联网, 编号从 CUSTOM_BASE 往上排。
+
+    同名的自定义题已经有了就原样返回。题面没处抓, problem.html 自己写;
+    meta.json 多两个键: url(原题链接, 可空)、source(出处, 如「2026-11-24 面试复盘」)。
+    """
+    title = (title or "").strip()
+    if not title:
+        raise ScaffoldError("自定义题要有个标题: 自定义: <标题>")
+    safe = BAD_TITLE_CHARS.sub("-", title).strip()
+    for p in REPO.iterdir():
+        m = FOLDER_RE.match(p.name) if p.is_dir() else None
+        if m and is_custom(int(m.group(1))) and m.group(2).strip() == safe:
+            return {"ok": True, "created": False, "id": int(m.group(1)), "title": safe, "folder": p.name}
+
+    pid = next_custom_id()
+    folder = REPO / f"{pid}. {safe}"
+    folder.mkdir()
+    (folder / "sol.py").write_text("", encoding="utf-8")
+    (folder / "note.md").write_text(f"# C{pid - CUSTOM_BASE}. {title}\n", encoding="utf-8")
+    (folder / "meta.json").write_text(json.dumps({
+        "structures": [], "paradigms": [], "techniques": [],
+        "difficulty": difficulty, "status": "todo",
+        "url": url, "source": source,
+    }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return {"ok": True, "created": True, "id": pid, "title": safe, "folder": folder.name,
+            "difficulty": difficulty, "description": False,
+            "note": "自定义题: 题面写进 problem.html, 出处和链接填 meta.json 的 source / url"}
+
+
 def main(argv):
     if not argv:
         print(__doc__.strip().splitlines()[0])
         print("用法: python dashboard/scaffold.py <题号或题名> [...]")
+        print('      python dashboard/scaffold.py "自定义: <标题>"    # LeetCode 上没有的题')
         return 2
     bad = 0
     for arg in argv:

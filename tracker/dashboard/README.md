@@ -87,6 +87,13 @@ dashboard/
   `<编号>. <标题>/`（`problem.html` + 空 `sol.py` + `note.md` + `meta.json`，`status: todo`）并直接进看板表。
   离线或抓失败时 todo 照记，只是没建文件夹。命令行等价物：`python dashboard/scaffold.py 105 "word break"`。
   手工建文件夹放解法也行 → 点面板右上角 `↻ Sync` → 它会出现在「未完全打标签」区，点进去填标签即可。
+- **自定义题**（面试原题、别的平台的题，LeetCode 上没有）：TODO 里输入 `自定义: <标题>`（也认 `custom: <标题>`，
+  英文这个**冒号必须有**，不然会吃掉 791 Custom Sort String 这种题名）→ 不联网，建 `<编号>. <标题>/`。
+  编号从 `100001` 往上排（`fetch_desc.py` 的 `CUSTOM_BASE`），后端、复习、打卡照常按整数走，**只有显示换成 `C1`、`C2`…**
+  （`web/src/lib/pid.ts`；暂停框里输 `C1` 也认）。题面自己写进 `problem.html`；`meta.json` 多两个键：
+  `source`（出处，如「2026-11-24 面试复盘」，详情页标题旁显示）和 `url`（原题链接；填了的话标题旁那几个字就变成链接，没写 source 时显示「原题」）。
+  `fetch_desc.py` 会跳过这类题。命令行：`python dashboard/scaffold.py "自定义: <标题>"`。
+  例子：`100001. Lexicographically Smallest Matrix Path`，挂在「专题 → 2026-11-24 面试复盘」第一节。
 - **新增/修改解法**：详情页左边代码区，**双击进入编辑**、`Ctrl+S` 保存、`Esc` 或点开退出（和右边笔记一套交互）。
   tab 条最后的 `+ 新解法` 输入文件名（不写 `.py` 会自动补）新建一个。
   文件名只收 `.py`，带路径成分的一律拒绝；**名字打一半点开不会留下空文件**——要保存过才落盘。

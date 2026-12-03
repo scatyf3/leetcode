@@ -28,6 +28,13 @@ QUERY = """query q($titleSlug: String!) {
   }
 }"""
 FOLDER_RE = re.compile(r"^(\d+)\.\s*(.+)$")
+# 自定义题(面试原题、别的平台的题)的编号从这里往上排, 和 LeetCode 题号不会撞。
+# 这类题没有 LeetCode 题面可抓; 看板上显示成 C1, C2 …(见 web/src/lib/pid.ts)
+CUSTOM_BASE = 100000
+
+
+def is_custom(pid: int) -> bool:
+    return pid > CUSTOM_BASE
 
 
 def slugify(title: str) -> str:
@@ -66,6 +73,8 @@ def main(argv):
             continue
         pid, title = int(m.group(1)), m.group(2).strip()
         if only and pid not in only:
+            continue
+        if is_custom(pid):                       # 自定义题: LeetCode 上没有, 题面自己写
             continue
         if (p / "problem.html").exists() and not force:
             continue

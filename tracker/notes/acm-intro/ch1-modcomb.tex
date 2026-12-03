@@ -6,6 +6,15 @@
 
 \subsection{总览：工具链 + 几种化法}
 
+上面两行是推导链：想算 $C(n, k) \bmod p$，每一环都在解决上一环卡住的地方。中间是算一个 $C$ 的三条路，按 $n$ 和 $p$ 选。
+下面是计数题的三种化法，每个题型右边的五个圈标出它要走到链上的哪几环，全空就是不取模。
+
+\begin{center}
+\includegraphics[width=\linewidth]{fig-comb-chain.pdf}
+\end{center}
+
+文字版。比上图多两样：矩阵快速幂，以及 372 那种「指数存不下、按十进制位递推」的化法 D。
+
 \begin{overview}
 工具链（A ──► B：A 是 B 的前置）
   fast_pow (50)

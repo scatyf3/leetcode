@@ -16,6 +16,8 @@ const list = computed(() => {
   )
 })
 const famText = (f: number | null) => (f === null ? '未评' : `L${f}`)
+// 自定义题(面试原题等)编号从 100000 往上排, 显示成 C1, C2 …(同 tracker 的 web/src/lib/pid.ts)
+const pidText = (id: number) => (id > 100000 ? `C${id - 100000}` : String(id))
 const famCls = (f: number | null) => (f === null ? 'na' : f >= 3 ? 'weak' : f >= 2 ? 'mid' : 'ok')
 </script>
 
@@ -26,7 +28,7 @@ const famCls = (f: number | null) => (f === null ? 'na' : f >= 3 ? 'weak' : f >=
     <ul>
       <li v-for="p in list" :key="p.id">
         <span class="pl-fam" :class="famCls(p.familiarity)">{{ famText(p.familiarity) }}</span>
-        <a :href="p.url" target="_blank" rel="noreferrer">{{ p.id }}. {{ p.title }}</a>
+        <a :href="p.url" target="_blank" rel="noreferrer">{{ pidText(p.id) }}. {{ p.title }}</a>
         <span class="pl-diff" :class="p.difficulty">{{ p.difficulty }}</span>
         <span v-if="p.status === 'todo'" class="pl-todo">todo</span>
       </li>

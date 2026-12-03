@@ -262,6 +262,9 @@ def get_detail(pid: int):
     d["quiz"] = m.get("quiz") or {}
     d["pit"] = m.get("pit") or ""
     d["cluster"] = m.get("cluster") or ""
+    # 自定义题(编号 > CUSTOM_BASE)的出处和原题链接; LeetCode 题这两个键一般没有
+    d["url"] = m.get("url") or ""
+    d["source"] = m.get("source") or ""
     card = m.get("fsrs") or fsrs.new_card()
     d["fsrs"] = card
     d["fsrs_preview"] = fsrs.preview(card, today_str())   # {"1":1,"2":1,"3":2,"4":8} 天

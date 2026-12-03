@@ -9,6 +9,7 @@
 import { defineComponent, type PropType } from 'vue'
 import { api, postJSON, isReadOnly } from '@/api'
 import { esc } from '@/lib/esc'
+import { pidLabel } from '@/lib/pid'
 import { fmtInterval, todayStr } from '@/lib/dates'
 import { highlightPython } from '@/lib/highlight'
 import { DECKS, DECK_LABEL, RV_MODES, orderQueue } from '@/lib/queue'
@@ -117,7 +118,7 @@ export default defineComponent({
     // 「改一下」答案卡不算在内 —— 那是改内容文件, 只读站上一直是 readOnly 说了算
     writable(): boolean { return !this.readOnly || this.sync.mode === 'github' },
     // 左上角那个胶囊: 题目是题号, 语法卡是主题(= 文件名), 都是"这是哪一类"的定位信息
-    pillText(): string { return this.d ? String(this.isSyntax ? this.d.topic : this.d.id) : '' },
+    pillText(): string { return this.d ? (this.isSyntax ? String(this.d.topic) : pidLabel(this.d.id)) : '' },
     metaLine(): string {
       if (!this.d) return ''
       const reps = this.d.fsrs && this.d.fsrs.reps ? `第 ${this.d.fsrs.reps + 1} 次复习` : '第一次进复习'

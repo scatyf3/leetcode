@@ -7,6 +7,7 @@ import { initSync, pendingEvents, record as recordEvent } from './sync';
 import { againToday, applyEvent, commentRow } from './lib/inbox';
 import { api, isReadOnly } from './api';
 import { esc } from './lib/esc';
+import { isCustom, parsePid, pidLabel } from './lib/pid';
 import { FAM, FAM_LEVELS, L_NEXT, depthOf, famCls, famInfo, famKey, famOf, famShown } from './lib/fam';
 import { dAdd, dParse, daysSince, fmtDays, mmdd, todayStr, weekStart } from './lib/dates';
 import { highlightPython } from './lib/highlight';
@@ -38,8 +39,16 @@ let CURRENT = null; // detail object
 async function openDetail(id) {
   CURRENT = await api(`/api/problems/${id}`);
   const d = CURRENT;
-  $('#d-id').textContent = '#' + d.id;
+  $('#d-id').textContent = '#' + pidLabel(d.id);
   $('#d-title').textContent = d.title;
+  // 自定义题: meta.json 里的 source(出处)和 url(原题链接), 没有就不显示
+  const src = $('#d-src');
+  if (src) {
+    src.textContent = d.source || (d.url ? '原题' : '');
+    src.classList.toggle('hidden', !(d.source || d.url));
+    if (d.url) { src.setAttribute('href', d.url); src.title = d.url; }
+    else { src.removeAttribute('href'); src.title = '自定义题的出处(meta.json 的 source)'; }
+  }
   TAGS = {
     structures: d.structures.slice(),
     paradigms: d.paradigms.slice(),
@@ -1216,7 +1225,7 @@ function renderTodo() {
         return `<div class="todo-item${t.done ? ' done' : ''}">
           <input type="checkbox" class="todo-cb" data-k="${k}" ${t.done ? 'checked' : ''}>
           ${p ? `<span class="dot ${diff}" title="${diff}"></span>` : '<span class="dot none ghosted"></span>'}
-          <span class="todo-text${p ? ' openable' : ''}"${p ? ` data-open="${p.id}" title="打开 #${p.id}"` : ''}>${esc(t.text)}</span>
+          <span class="todo-text${p ? ' openable' : ''}"${p ? ` data-open="${p.id}" title="打开 #${pidLabel(p.id)}"` : ''}>${esc(p && isCustom(p.id) ? t.text.replace(/^\d+/, pidLabel(p.id)) : t.text)}</span>
           <span class="todo-x" data-k="${k}" title="从列表删掉">✕</span>
         </div>`;
       }).join('')
@@ -1261,7 +1270,7 @@ function renderPaused() {
         const n = daysSince(p.paused);
         return `<div class="todo-item">
           <span class="dot ${p.difficulty || 'none'}" title="${p.difficulty || 'none'}"></span>
-          <span class="todo-text openable" data-open="${p.id}" title="打开 #${p.id}">${p.id} ${esc(p.title)}</span>
+          <span class="todo-text openable" data-open="${p.id}" title="打开 #${pidLabel(p.id)}">${pidLabel(p.id)} ${esc(p.title)}</span>
           <span class="paused-since" title="自 ${esc(p.paused)} 起暂停">${n > 0 ? `${n} 天` : '今天'}</span>
           <button class="paused-resume" data-id="${p.id}" title="恢复复习: due 一起往后推 ${n} 天">恢复</button>
         </div>`;
@@ -1281,15 +1290,15 @@ async function setPaused(id, on) {
   PROBLEMS = await api('/api/problems');           // 恢复会改 due, 得重拉
   buildGrid();
   updateReviewBadge();                             // 里面顺带 renderPaused
-  flashPaused(on ? `#${id} 已暂停` : `#${id} 已恢复 ✓`);
+  flashPaused(on ? `#${pidLabel(id)} 已暂停` : `#${pidLabel(id)} 已恢复 ✓`);
 }
 
 function addPaused() {
   const raw = $('#paused-in').value.trim().replace(/^#/, '');
   if (!raw) return;
-  const p = PROBLEMS.find((x) => x.id === +raw);
+  const p = PROBLEMS.find((x) => x.id === parsePid(raw));   // 105 / C1 都认
   if (!p) return flashPaused(`看板里没有 #${raw}`);
-  if (p.paused) return flashPaused(`#${p.id} 已经在暂停了`);
+  if (p.paused) return flashPaused(`#${pidLabel(p.id)} 已经在暂停了`);
   $('#paused-in').value = '';
   setPaused(p.id, true);
 }
@@ -1414,7 +1423,7 @@ function buildGrid() {
     return `<button class="gr-chip" data-id="${id}" data-d="${d}" title="${esc(title)} — ${
       rec === undefined ? '还没建文件夹 — 点击建（去 LeetCode 抓题面）' : '点击打开题目'}">
         <span class="gr-st s${d} ${stCls(rec)}" title="${esc(title)} — ${esc(tip)}">${badge}</span>
-        <span class="gr-id">${id}</span>
+        <span class="gr-id">${pidLabel(id)}</span>
         <span class="gr-nm">${esc(title)}</span>
         ${src.length ? `<span class="gr-src" title="也在 ${
           esc(src.map((s) => listName.get(s)).join(' / '))}">${esc(src.join(' '))}</span>` : ''}
@@ -1820,7 +1829,7 @@ function todayHTML() {
     return `<button class="gr-chip td-chip ${esc(a.kind)}" data-id="${a.id}"
         title="${esc(AT_META[a.kind] ? AT_META[a.kind].label : a.kind)} · 打卡时 ${esc(famTxt)}">
         <span class="gr-st s${depthOf(rec)} ${stCls(rec)}">${esc(famInfo(L).short)}</span>
-        <span class="gr-id">${a.id}</span>
+        <span class="gr-id">${pidLabel(a.id)}</span>
         <span class="gr-nm">${esc(rec ? rec.title : '')}</span></button>`;
   }).join('');
   return `<div class="td-done"><span class="td-done-k">今天打过卡</span>
@@ -1867,7 +1876,7 @@ function drillHTML() {
     const rec = recs.get(id);
     return `<button class="gr-chip" data-id="${id}" title="${esc(title)} — ${rec ? '点击打开题目' : '还没建文件夹 — 点击建'}">
       <span class="gr-st s${depthOf(rec)} ${stCls(rec)}">${rec ? esc(famInfo(famShown(rec)).short) : '+'}</span>
-      <span class="gr-id">${id}</span><span class="gr-nm">${esc(title)}</span></button>`;
+      <span class="gr-id">${pidLabel(id)}</span><span class="gr-nm">${esc(title)}</span></button>`;
   };
   // 弱题
   const W = WEAK || { open: [], closed: [] };
@@ -1931,7 +1940,7 @@ function topicsHTML() {
     const rec = recs.get(id);
     return `<button class="gr-chip${key ? ' tp-key' : ''}" data-id="${id}" title="${key ? '本节代表题 · ' : ''}${esc(title)} — ${rec ? '点击打开题目' : '还没建文件夹 — 点击建'}">
       <span class="gr-st s${depthOf(rec)} ${stCls(rec)}">${rec ? esc(famInfo(famShown(rec)).short) : '+'}</span>
-      <span class="gr-id">${id}</span><span class="gr-nm">${esc(title)}</span></button>`;
+      <span class="gr-id">${pidLabel(id)}</span><span class="gr-nm">${esc(title)}</span></button>`;
   };
   // 每节的代表题(sec.key)排第一个、加粗 —— 时间不够就只做这几道
   const ordered = (x) => [...x.problems].sort((a, b) => (b[0] === x.key) - (a[0] === x.key));

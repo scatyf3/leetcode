@@ -119,6 +119,9 @@ main{padding:28px 32px 72px;overflow:auto}
 .pill{background:var(--accent);color:#fff;border-radius:6px;padding:2px 8px;
   font-size:12px;font-weight:600}
 .d-title{font-weight:600;margin-left:8px}
+/* 自定义题的出处 / 原题链接(meta.json 的 source / url) */
+.d-src{margin-left:8px;font-size:12px;color:var(--dim)}
+a.d-src[href]{color:var(--accent)}
 #close{background:transparent;color:var(--dim);font-size:16px;padding:4px 8px}
 
 .tags-editor{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start;

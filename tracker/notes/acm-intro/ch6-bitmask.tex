@@ -1,6 +1,20 @@
 % 第 6 章：状压 DP。素材：blog/docs/advanced/bitmask-dp.md
 \section{状压 DP}
 
+\subsection{先看总图：DP 的形状}
+
+第 6、7 章都是 DP。放回全部 DP 里看：\textbf{先数状态有几个下标，再看最后一步枚举什么}，每道 DP 都恰好落在一片叶子上（和第 2 章图的形状同一个读法）。
+这两章是「一维很小，压成整数」那一支的两片叶子：状压是本章，轮廓线是第 7 章。组合计数那片叶子在第 1 章，倍增在第 4 章。
+
+\begin{center}
+\includegraphics[width=\linewidth]{fig-dp-shapes.pdf}
+\end{center}
+
+\begin{principle}
+小图里实心格是正在算的格，浅色格是它依赖的格。\textbf{被依赖的格子必须先算完}：填表顺序、能不能滚动，都由箭头方向决定。
+每片叶子下面的题型和例题见 \code{tracker/notes/DP的形状谱系.pdf}。
+\end{principle}
+
 \subsection{总览：工具链 + 三种状态设计}
 
 \begin{overview}

@@ -87,6 +87,39 @@
   },
 
   "topics": [
+    { "name": "链表 · 指针基本功", "short": "LL",
+      "note": "147 暴露的两个问题：分不清「站在哪个节点」和「看哪个节点」；改完 .next 又去读它。每题先写一句不变量（循环结束时 prev / prev.next 分别是什么）再写循环；错了先在纸上画方框定位是哪根指针，不要去改符号或常数。原语讲解见 blog structures/linked-list。",
+      "sections": [
+        { "name": "热身 · 把原语各手写一遍", "key": 707,
+          "note": "dummy、删前驱、先存再写，每个方法写一遍。",
+          "problems": [[707, "Design Linked List"]] },
+        { "name": "停在前驱、看 prev.next · 删除", "key": 82,
+          "note": "循环条件判断的是后面那个节点。删了 prev 不动。82 要连同重复值一起删，想想 prev 什么时候才能往前走。",
+          "problems": [[203, "Remove Linked List Elements"], [83, "Remove Duplicates from Sorted List"], [82, "Remove Duplicates from Sorted List II"], [19, "Remove Nth Node From End of List"]] },
+        { "name": "停在前驱、看 prev.next · 插入", "key": 147,
+          "note": "147 的不变量：循环结束时 prev.next 是第一个 ≥ cur.val 的节点。86 是两条 dummy 尾插，收尾时想想每条链的尾巴指向哪。",
+          "problems": [[147, "Insertion Sort List"], [21, "Merge Two Sorted Lists"], [86, "Partition List"]] },
+        { "name": "先存再写 · 一次改好几根指针", "key": 92,
+          "note": "改 x.next 前先存。每轮画一次图，数这一轮改了几根指针、改完后谁指向谁。",
+          "problems": [[206, "Reverse Linked List"], [92, "Reverse Linked List II"], [24, "Swap Nodes in Pairs"], [25, "Reverse Nodes in k-Group"]] },
+        { "name": "切开再接", "key": 143,
+          "note": "切开前先存右半的头，接完检查尾巴有没有指回去成环。",
+          "problems": [[61, "Rotate List"], [328, "Odd Even Linked List"], [143, "Reorder List"]] }
+      ] },
+    { "name": "2026-11-24 面试复盘 · 字典序最小的矩阵路径", "short": "1124",
+      "note": "原题在 LeetCode 上没有（HackerEarth「The smallest path - 1」），建成了自定义题 C1：题面、正解和原题模板都在它的文件夹里。同类题顺序 778 → 2713 → 1631 → 64。",
+      "sections": [
+        { "name": "原题 · r×c 排列矩阵，只能向下 / 向右，路径值排序后字典序最小", "key": 100001,
+          "note": "贪心：按 1 → r·c 试每个值，能和已选的格子连成链就选；每行维护合法列区间 [lo, hi]。",
+          "problems": [[100001, "Lexicographically Smallest Matrix Path"]] },
+        { "name": "按值从小到大处理，每次判断还能不能连成合法路径", "key": 778,
+          "note": "原题按 1 → r·c 试每个值，每行维护合法列区间 [lo, hi]。778 用并查集判连通，1102 方向反过来，2713 按值排序后每行 / 每列维护状态，1631 是同类瓶颈路径。",
+          "problems": [[778, "Swim in Rising Water"], [2713, "Maximum Strictly Increasing Cells in a Matrix"], [1102, "Path With Maximum Minimum Value"], [1631, "Path With Minimum Effort"]] },
+        { "name": "只能向下 / 向右的基础 DP", "key": 64,
+          "note": "当时 DP 写法的简化版：每格只存一个数，不存整条前缀。",
+          "problems": [[64, "Minimum Path Sum"]] }
+      ]
+    },
     { "name": "OA 复盘 · 时间戳 KV / 版本存储 / 范围查询", "short": "OA",
       "note": "OA 三道原题在 LeetCode 上都没有，这里是考点相同的题。顺序 981 → 968 → 2250。题面回忆和分析见 notes/oa-recap.md。",
       "sections": [

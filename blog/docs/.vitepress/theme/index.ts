@@ -11,6 +11,8 @@ import CandyViz from './components/CandyViz.vue'
 import StickViz from './components/StickViz.vue'
 import InsertViz from './components/InsertViz.vue'
 import GraphShapes from './components/GraphShapes.vue'
+import DpShapes from './components/DpShapes.vue'
+import CombChain from './components/CombChain.vue'
 import './custom.css'
 
 export default {
@@ -30,5 +32,7 @@ export default {
     app.component('StickViz', StickViz)
     app.component('InsertViz', InsertViz)
     app.component('GraphShapes', GraphShapes)
+    app.component('DpShapes', DpShapes)
+    app.component('CombChain', CombChain)
   },
 } satisfies Theme
