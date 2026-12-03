@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Partition List：为什么会成环</title>
+<!--
+  看板「🎞 可视化」tab 用 iframe srcdoc 加载本文件, 并在 <html> 上注入 data-theme。
+  逐步演示「复用原节点, 循环里不切断」时每个节点的 next 指向哪:
+  蓝 = 前半段(< x) 新接的指针, 橙 = 后半段(>= x), 红虚线 = 还没被改写的原链表旧指针, 灰 = 未访问的原链表。
+  循环结束后可切三种结局: 不 merge / merge(原代码) / 先 second_half.next=None 再 merge。
+-->
+<style>
+:root{
+  --bg:#ebebef; --card:#ffffff; --line:#d4d4da; --fg:#3c3c43; --dim:#67676c;
+  --top:#2563eb; --topsoft:#dbe6fd; --bot:#c2410c; --botsoft:#fde7d6; --bad:#dc2626; --old:#a1a1aa;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#2a2b32; --card:#1b1b1f; --line:#3c3d45; --fg:#dfdfd6; --dim:#98989f;
+    --top:#60a5fa; --topsoft:#1e3355; --bot:#fb923c; --botsoft:#43281a; --bad:#f87171; --old:#6b6b73;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#2a2b32; --card:#1b1b1f; --line:#3c3d45; --fg:#dfdfd6; --dim:#98989f;
+  --top:#60a5fa; --topsoft:#1e3355; --bot:#fb923c; --botsoft:#43281a; --bad:#f87171; --old:#6b6b73;
+}
+*{box-sizing:border-box}
+body{margin:0;padding:14px 16px 18px;background:var(--bg);color:var(--fg);font:13.5px/1.6 var(--sans)}
+h1{font-size:15px;margin:0 0 4px}
+.lead{color:var(--dim);font-size:12.5px;margin:0 0 10px}
+code,.mono{font-family:var(--mono);font-size:12px}
+.ctrl{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px}
+.ctrl .sep{width:1px;height:20px;background:var(--line);margin:0 4px}
+.ctrl label{color:var(--dim);font-size:12.5px}
+input{font:12.5px var(--mono);padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
+button{font:12.5px var(--sans);padding:3px 10px;border:1px solid var(--line);border-radius:6px;
+  background:var(--card);color:var(--fg);cursor:pointer}
+button:hover{border-color:var(--dim)}
+button.on{background:var(--top);border-color:var(--top);color:#fff}
+button:disabled{opacity:.4;cursor:default}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--dim);margin:2px 0 8px}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.legend svg{overflow:visible}
+.main{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
+.stage{flex:1 1 560px;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px}
+.stage svg{width:100%;height:auto;display:block}
+.side{flex:0 1 330px;display:flex;flex-direction:column;gap:10px}
+pre{margin:0;padding:8px 0;background:var(--card);border:1px solid var(--line);border-radius:8px;font:12px/1.65 var(--mono);overflow:auto}
+pre div{padding:0 10px;white-space:pre}
+pre div.hl{background:var(--topsoft);box-shadow:inset 3px 0 0 var(--top)}
+pre div.off{opacity:.35}
+.cap{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px}
+.cap h2{font-size:13.5px;margin:0 0 4px}
+.cap p{margin:4px 0}
+.warn{color:var(--bad)}
+.ok{color:#16a34a}
+.walk{font-family:var(--mono);font-size:12.5px;margin-top:6px;padding:6px 8px;border-radius:6px;background:var(--bg)}
+.prog{color:var(--dim);font-size:12px;min-width:70px}
+/* svg */
+.node rect{fill:var(--card);stroke:var(--old);stroke-width:1.5}
+.node.top rect{stroke:var(--top);fill:var(--topsoft)}
+.node.bot rect{stroke:var(--bot);fill:var(--botsoft)}
+.node.dummy rect{stroke-dasharray:4 3}
+.node.focus rect{stroke-width:3}
+.node text{font:700 15px var(--mono);fill:var(--fg);text-anchor:middle;dominant-baseline:central}
+.node text.idx{font:10px var(--mono);fill:var(--dim)}
+.a{fill:none;stroke-width:2}
+.a.top{stroke:var(--top)} .a.bot{stroke:var(--bot)} .a.old{stroke:var(--old)}
+.a.bad{stroke:var(--bad);stroke-dasharray:6 4;stroke-width:2.2}
+.f-top{fill:var(--top)} .f-bot{fill:var(--bot)} .f-old{fill:var(--old)} .f-bad{fill:var(--bad)}
+.lane{font:12px var(--sans);fill:var(--dim)}
+.laneline{stroke:var(--line);stroke-dasharray:2 4}
+.nil{font:13px var(--mono);fill:var(--dim)}
+.tag{font:11.5px var(--mono);text-anchor:middle}
+.tag.top{fill:var(--top)} .tag.bot{fill:var(--bot)} .tag.cur{fill:var(--fg);font-weight:700}
+.oldlab{font:700 11px var(--sans);fill:var(--bad);text-anchor:middle}
+</style>
+</head>
+<body>
+<h1>86. Partition List：复用原节点、循环里不切断，每根 next 最后指向哪？</h1>
+<p class="lead">按 → / ← 或下面的按钮一步步走。<b>红虚线</b>表示「还没被重新赋值的原链表旧指针」，盯住它看。</p>
+
+<div class="ctrl">
+  <label>head</label><input id="inVals" size="16" value="1,4,2">
+  <label>x</label><input id="inX" size="3" value="3">
+  <button id="btnRun">载入</button>
+  <span class="sep"></span>
+  <button data-preset="1,4,2|3">[1,4,2] 成环</button>
+  <button data-preset="1,2,4|3">[1,2,4] 碰巧没事</button>
+  <button data-preset="1,4,3,2,5,2|3">[1,4,3,2,5,2]</button>
+</div>
+<div class="ctrl">
+  <button id="btnFirst">⏮</button>
+  <button id="btnPrev">← 上一步</button>
+  <button id="btnNext">下一步 →</button>
+  <span class="prog" id="prog"></span>
+  <span class="sep"></span>
+  <label>循环结束后：</label>
+  <button data-end="none">A 不 merge</button>
+  <button data-end="merge">B merge（原代码）</button>
+  <button data-end="fix">C 先置 None 再 merge</button>
+</div>
+<div class="legend">
+  <span><svg width="30" height="8"><line x1="0" y1="4" x2="30" y2="4" class="a top"/></svg>前半段（&lt; x）新接的</span>
+  <span><svg width="30" height="8"><line x1="0" y1="4" x2="30" y2="4" class="a bot"/></svg>后半段（≥ x）新接的</span>
+  <span><svg width="30" height="8"><line x1="0" y1="4" x2="30" y2="4" class="a bad"/></svg>旧指针（原链表的值，没人改过）</span>
+  <span><svg width="30" height="8"><line x1="0" y1="4" x2="30" y2="4" class="a old"/></svg>还没访问的原链表</span>
+</div>
+
+<div class="main">
+  <div class="stage"><svg id="svg"></svg></div>
+  <div class="side">
+    <div class="cap" id="cap"></div>
+    <pre id="code"></pre>
+  </div>
+</div>
+
+<script>
+const CODE = [
+  'while curr:',
+  '    if curr.val < x:',
+  '        prev_half.next = curr',
+  '        prev_half = curr',
+  '    else:',
+  '        second_half.next = curr',
+  '        second_half = curr',
+  '    curr = curr.next',
+  '# —— 循环结束 ——',
+  'second_half.next = None      # 只有 C 有这行',
+  'prev_half.next = second_head.next   # merge',
+  'return prev_head.next',
+];
+const Y = {top: 70, mid: 185, bot: 300};
+const X0 = 200, DX = 112, W = 40, H = 32;
+const LANE_NAME = {top: '前半段', bot: '后半段', mid: '原链表'};
+
+let vals = [1, 4, 2], X = 3, ending = 'merge', steps = [], k = 0;
+
+function label(id) {
+  if (id === 'P' || id === 'S') return id;
+  if (id === null) return 'None';
+  const v = vals[id];
+  return vals.filter(t => t === v).length > 1 ? `${v}(#${id})` : String(v);
+}
+function clone(s) {
+  return {lane: s.lane.slice(), next: {...s.next}, stale: s.stale.slice(),
+          prev: s.prev, sec: s.sec, curr: s.curr};
+}
+function laneOf(s, id) { return id === 'P' ? 'top' : id === 'S' ? 'bot' : s.lane[id]; }
+
+function walk(s, start) {
+  const seq = [start], seen = new Set();
+  let c = s.next[start];
+  while (c !== null) {
+    if (seen.has(c)) return {seq, loopTo: c};
+    seen.add(c); seq.push(c); c = s.next[c];
+  }
+  return {seq, loopTo: null};
+}
+function walkHtml(s, start) {
+  const w = walk(s, start);
+  const want = start === 'P' ? (v => v < X) : (v => v >= X);
+  const parts = w.seq.map(id => {
+    if (id === 'P' || id === 'S') return id;
+    return want(vals[id]) ? label(id) : `<span class="warn">${label(id)}</span>`;
+  });
+  let out = parts.join(' → ');
+  if (w.loopTo !== null) out += ` → <span class="warn">${label(w.loopTo)} → …（又回到 ${label(w.loopTo)}，成环 ♻️）</span>`;
+  else out += ' → None';
+  return out;
+}
+
+function staleNotes(s) {
+  const out = [];
+  s.lane.forEach((ln, i) => {
+    if (ln === 'mid' || !s.stale[i] || s.next[i] === null) return;
+    const t = s.next[i], tl = laneOf(s, t);
+    if (tl === 'mid') out.push(`<span style="color:var(--dim)">${label(i)} 的旧指针还指着没访问的 ${label(t)}（暂时无害，以后可能被改写）</span>`);
+    else if (tl !== ln) out.push(`<span class="warn">⚠ ${label(i)} 是${LANE_NAME[ln]}的尾巴，它的旧指针 → ${label(t)}，伸进了${LANE_NAME[tl]}</span>`);
+  });
+  return out;
+}
+
+function build() {
+  const n = vals.length;
+  const s = {lane: Array(n).fill('mid'), next: {P: null, S: null}, stale: Array(n).fill(true),
+             prev: 'P', sec: 'S', curr: n ? 0 : null};
+  for (let i = 0; i < n; i++) s.next[i] = i + 1 < n ? i + 1 : null;
+  steps = [];
+  const push = (title, html, lines, focus, extra = {}) =>
+    steps.push({title, html, lines, focus, snap: clone(s), ...extra});
+
+  push('初始', `<p>原链表 ${vals.join(' → ')} → None。P、S 是两个 dummy，prev_half = P，second_half = S，curr = ${label(s.curr)}。</p>
+    <p>灰线是原链表的 next。注意：我们<b>不新建节点</b>，后面是把这些节点直接搬到两条新链上。</p>`, [], null);
+
+  while (s.curr !== null) {
+    const i = s.curr, v = vals[i], small = v < X;
+    const tail = small ? s.prev : s.sec, ln = small ? 'top' : 'bot';
+    const tailWasStale = tail !== 'P' && tail !== 'S' && s.stale[tail] && s.next[tail] !== i;
+    s.next[tail] = i;
+    if (tail !== 'P' && tail !== 'S') s.stale[tail] = false;
+    s.lane[i] = ln;
+    if (small) s.prev = i; else s.sec = i;
+    s.curr = s.next[i];   // 原链表的 next，还没人改过
+    let html = `<p>curr = ${label(i)}，${v} ${small ? '&lt;' : '≥'} ${X} → 接到${LANE_NAME[ln]}尾巴 ${label(tail)} 后面：<code>${label(tail)}.next = ${label(i)}</code>。</p>`;
+    if (tailWasStale) html += `<p class="ok">✓ ${label(tail)} 原来的旧指针被这一步改写了，变干净。</p>`;
+    html += `<p>${label(i)} 自己的 next 还是原链表的值（${label(s.next[i])}），所以 <code>curr = curr.next</code> 照样能走到 ${label(s.curr)}：<b>遍历不受影响</b>。</p>`;
+    const notes = staleNotes(s);
+    if (notes.length) html += '<p>' + notes.join('<br>') + '</p>';
+    push(`第 ${steps.length} 轮`, html, small ? [0, 1, 2, 3, 7] : [0, 1, 4, 5, 6, 7], i);
+  }
+
+  {
+    const notes = staleNotes(s);
+    let html = `<p>curr = None，循环结束。现在只剩两条链的<b>尾巴</b>可能还留着旧指针：前半段尾巴 ${label(s.prev)}、后半段尾巴 ${label(s.sec)}。中间的节点都已经被「后来接上的节点」改写过了。</p>`;
+    html += notes.length ? '<p>' + notes.join('<br>') + '</p>' : '<p class="ok">这组输入两条尾巴的旧指针恰好都是 None，所以不切也没事（碰巧）。</p>';
+    html += '<p>右上角选一种结局，再点「下一步」。</p>';
+    push('循环结束', html, [8], null);
+  }
+
+  if (ending === 'none') {
+    push('结局 A：不 merge', `<p>两条链各自从 dummy 读出来（红字 = 不该出现在这条链里的节点）：</p>
+      <div class="walk">${walkHtml(s, 'P')}</div><div class="walk">${walkHtml(s, 'S')}</div>
+      ${/warn/.test(walkHtml(s, 'P') + walkHtml(s, 'S')) ? '<p>不成环，但尾巴的旧指针会把<b>另一条链</b>的节点带进来，也就是串门。</p>' : '<p class="ok">这组输入两条链碰巧都干净。</p>'}`, [8], null);
+  } else {
+    if (ending === 'fix') {
+      const t = s.sec;
+      s.next[t] = null;
+      if (t !== 'S') s.stale[t] = false;
+      push('C：second_half.next = None', `<p>把后半段尾巴 ${label(t)} 的 next 设成 None，它的旧指针被清掉。</p>
+        <p>前半段尾巴 ${label(s.prev)} 不用管，下一步 merge 会改写它。</p>`, [9], t);
+    }
+    const t = s.prev, oldNext = s.next[t];
+    s.next[t] = s.next.S;
+    if (t !== 'P') s.stale[t] = false;
+    const w = walk(s, 'P');
+    let html = `<p>merge：<code>${label(t)}.next = ${label(s.next.S)}</code>（前半段尾巴接上后半段的头）。${label(t)} 原来指向 ${label(oldNext)}，现在被改写。</p>
+      <p>从 P 往后读结果：</p><div class="walk">${walkHtml(s, 'P')}</div>`;
+    if (w.loopTo !== null) {
+      const culprit = s.sec;
+      html += `<p class="warn">成环原因：后半段尾巴 ${label(culprit)} 的旧指针 → ${label(s.next[culprit])}，而 ${label(s.next[culprit])} 在新链表里排在 ${label(culprit)} <b>前面</b>，往回指就绕成了圈。</p>
+        <p>修法：选「C 先置 None 再 merge」。</p>`;
+    } else if (ending === 'merge') {
+      html += `<p class="ok">这次没成环：后半段尾巴 ${label(s.sec)} 原来的 next 本来就是 None，<b>碰巧</b>是对的。换成 [1,4,2] 试试。</p>`;
+    } else {
+      html += `<p class="ok">✓ 每个节点的 next 都在新结构里被明确赋值过了，没有旧指针残留。</p>`;
+    }
+    push(ending === 'fix' ? 'C：merge' : '结局 B：merge', html, [10, 11], t);
+  }
+}
+
+const NS = 'http://www.w3.org/2000/svg';
+function el(tag, attrs, parent, text) {
+  const e = document.createElementNS(NS, tag);
+  for (const a in attrs) e.setAttribute(a, attrs[a]);
+  if (text !== undefined) e.textContent = text;
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+function render() {
+  const st = steps[k], s = st.snap, n = vals.length;
+  const svg = document.getElementById('svg');
+  const width = Math.max(640, X0 + n * DX + 30), height = 380;
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.innerHTML = '';
+  const defs = el('defs', {}, svg);
+  for (const c of ['top', 'bot', 'old', 'bad']) {
+    const m = el('marker', {id: 'ah-' + c, viewBox: '0 0 10 10', refX: 9, refY: 5,
+      markerWidth: 7, markerHeight: 7, orient: 'auto-start-reverse'}, defs);
+    el('path', {d: 'M0,0 L10,5 L0,10 z', class: 'f-' + c}, m);
+  }
+  // 泳道
+  for (const ln of ['top', 'mid', 'bot']) {
+    el('line', {x1: 0, x2: width, y1: Y[ln] + (ln === 'bot' ? -58 : 57), y2: Y[ln] + (ln === 'bot' ? -58 : 57), class: 'laneline'}, svg);
+  }
+  el('text', {x: 8, y: Y.top - 4, class: 'lane'}, svg, '前半段');
+  el('text', {x: 8, y: Y.top + 12, class: 'lane'}, svg, `(< ${X})`);
+  el('text', {x: 8, y: Y.mid - 4, class: 'lane'}, svg, '原链表');
+  el('text', {x: 8, y: Y.mid + 12, class: 'lane'}, svg, '(未访问)');
+  el('text', {x: 8, y: Y.bot - 4, class: 'lane'}, svg, '后半段');
+  el('text', {x: 8, y: Y.bot + 12, class: 'lane'}, svg, `(≥ ${X})`);
+
+  const pos = id => id === 'P' ? {x: 110, y: Y.top} : id === 'S' ? {x: 110, y: Y.bot}
+                                : {x: X0 + id * DX, y: Y[s.lane[id]]};
+  const ids = ['P', 'S', ...vals.map((_, i) => i)];
+  const arrows = el('g', {}, svg), nodes = el('g', {}, svg), tags = el('g', {}, svg);
+
+  for (const id of ids) {
+    const t = s.next[id], a = pos(id);
+    const ln = laneOf(s, id);
+    let kind = ln === 'mid' ? 'old' : (id !== 'P' && id !== 'S' && s.stale[id]) ? 'bad' : ln;
+    if (t === null) {
+      if (ln !== 'mid' || id === n - 1)
+        el('text', {x: a.x + W / 2 + 6, y: a.y + 4, class: 'nil'}, nodes, '∅');
+      continue;
+    }
+    const b = pos(t);
+    let d, mx, my;
+    if (b.x > a.x + 5) {
+      const sx = a.x + W / 2, sy = a.y, ex = b.x - W / 2, ey = b.y;
+      d = `M${sx},${sy} L${ex - 2},${ey}`; mx = (sx + ex) / 2; my = (sy + ey) / 2;
+    } else {
+      const sign = b.y > a.y ? 1 : b.y < a.y ? -1 : 1;
+      const sx = a.x + 8, sy = a.y + sign * H / 2, ex = b.x + 8, ey = b.y - (b.y === a.y ? -1 : 1) * sign * H / 2;
+      const cx = (a.x + b.x) / 2 + 90, cy = b.y === a.y ? a.y + 80 : (a.y + b.y) / 2;
+      d = `M${sx},${sy} Q${cx},${cy} ${ex},${ey + (b.y === a.y ? 2 : -2 * sign)}`;
+      mx = (sx + 2 * cx + ex) / 4; my = (sy + 2 * cy + ey) / 4;
+    }
+    el('path', {d, class: 'a ' + kind, 'marker-end': `url(#ah-${kind})`}, arrows);
+    if (kind === 'bad') el('text', {x: mx, y: my - 6, class: 'oldlab'}, arrows, '旧');
+  }
+
+  for (const id of ids) {
+    const p = pos(id), ln = laneOf(s, id);
+    const cls = ['node', ln === 'mid' ? '' : ln, (id === 'P' || id === 'S') ? 'dummy' : '', st.focus === id ? 'focus' : ''].join(' ');
+    const g = el('g', {class: cls}, nodes);
+    el('rect', {x: p.x - W / 2, y: p.y - H / 2, width: W, height: H, rx: 6}, g);
+    el('text', {x: p.x, y: p.y}, g, (id === 'P' || id === 'S') ? id : String(vals[id]));
+    if (id !== 'P' && id !== 'S' && vals.filter(v => v === vals[id]).length > 1)
+      el('text', {x: p.x + W / 2 - 1, y: p.y + H / 2 + 9, class: 'idx'}, g, '#' + id);
+  }
+
+  const pp = pos(s.prev), sp = pos(s.sec);
+  el('text', {x: pp.x, y: pp.y - H / 2 - 8, class: 'tag top'}, tags, 'prev_half');
+  el('text', {x: sp.x, y: sp.y + H / 2 + 16, class: 'tag bot'}, tags, 'second_half');
+  if (s.curr !== null) {
+    const cp = pos(s.curr);
+    el('text', {x: cp.x, y: cp.y + H / 2 + 16, class: 'tag cur'}, tags, '↑ curr');
+  } else if (k > 0) {
+    el('text', {x: X0 + n * DX - 30, y: Y.mid + 4, class: 'tag cur'}, tags, 'curr = None');
+  }
+
+  document.getElementById('cap').innerHTML = `<h2>${st.title}</h2>${st.html}`;
+  document.getElementById('code').innerHTML = CODE.map((line, i) => {
+    let c = st.lines.includes(i) ? 'hl' : '';
+    if (i === 9 && ending !== 'fix') c += ' off';
+    return `<div class="${c}">${line.replace(/</g, '&lt;')}</div>`;
+  }).join('');
+  document.getElementById('prog').textContent = `${k + 1} / ${steps.length}`;
+  document.getElementById('btnPrev').disabled = k === 0;
+  document.getElementById('btnFirst').disabled = k === 0;
+  document.getElementById('btnNext').disabled = k === steps.length - 1;
+  document.querySelectorAll('[data-end]').forEach(b => b.classList.toggle('on', b.dataset.end === ending));
+}
+
+function load() {
+  const v = document.getElementById('inVals').value.split(/[\s,]+/).filter(Boolean).map(Number);
+  const x = Number(document.getElementById('inX').value);
+  if (!v.length || v.some(isNaN) || isNaN(x)) return;
+  vals = v.slice(0, 9); X = x; build(); k = 0; render();
+}
+
+document.getElementById('btnRun').onclick = load;
+document.getElementById('btnNext').onclick = () => { if (k < steps.length - 1) { k++; render(); } };
+document.getElementById('btnPrev').onclick = () => { if (k > 0) { k--; render(); } };
+document.getElementById('btnFirst').onclick = () => { k = 0; render(); };
+document.querySelectorAll('[data-preset]').forEach(b => b.onclick = () => {
+  const [v, x] = b.dataset.preset.split('|');
+  document.getElementById('inVals').value = v; document.getElementById('inX').value = x; load();
+});
+document.querySelectorAll('[data-end]').forEach(b => b.onclick = () => {
+  ending = b.dataset.end;
+  const loopEnd = steps.findIndex(st => st.title === '循环结束');
+  const wasPast = k >= loopEnd;
+  build();
+  k = wasPast ? Math.min(loopEnd + 1, steps.length - 1) : k;
+  render();
+});
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowRight') document.getElementById('btnNext').click();
+  if (e.key === 'ArrowLeft') document.getElementById('btnPrev').click();
+});
+load();
+</script>
+</body>
+</html>
