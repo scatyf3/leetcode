@@ -51,6 +51,7 @@ REVIEW_LOG = HERE / "reviews.jsonl"   # 每次评分追加一行, git 追踪, �
 EDIT_LOG = HERE / "edits.jsonl"       # 每次改标签/难度/状态追加一行, git 追踪, 留给以后画"标签什么时候长出来的"
 ATTEMPT_LOG = HERE / "attempts.jsonl"  # 每次「做了一遍」打卡追加一行, git 追踪, 日课/配速的复习那半边靠它
 MOCK_LOG = HERE / "mock.jsonl"         # 随机抽题模拟面试, 一轮一行(抽题时追加, 记结果时整份重写), git 追踪
+EXPLAIN_LOG = HERE / "explain.jsonl"   # 讲题: 每天一行(抽的两道 + 讲清楚没), 记结果时整份重写, git 追踪
 SESSION_FILE = HERE / "session.json"  # 当前这轮复习的队列快照, **易失状态**, 不进 git
 _REVIEW_LOCK = threading.Lock()       # ThreadingHTTPServer + meta.json 读改写 + 日志追加, 必须串行
 # 前端是 Vite 构建的(源码 dashboard/web/, 见 README「前端」), 这里只伺候产物。
@@ -1057,13 +1058,14 @@ def weak_list() -> dict:
     以前按「忘过 ≥2 次 / 最近一次打卡不是 clean」算, 结果挂满了 L1 / L2:
     打卡大多不填 result, lapses 只增不减, 新题第一遍出 bug 也算 —— 关不掉的都是信号缺失, 不是真弱。
     已关 = 打卡记录里曾经是 L3+、现在降到 L2.5 及以上的题。
+    暂停复习(meta.paused)的题不进攻坚 —— 太刁钻、不值得攻的就暂停, 单独数一个 paused。
     """
     hist_max = {}                            # 每题打卡时记过的最差档位
     for a in read_attempts():
         f = a.get("fam")
         if f is not None:
             hist_max[a.get("id")] = max(hist_max.get(a.get("id"), 0), fam_num(f))
-    open_, closed = [], []
+    open_, closed, paused = [], [], []
     for pid, title, folder in scan_folders():
         m = read_meta(folder)
         if m.get("status") in UNDONE:
@@ -1073,13 +1075,17 @@ def weak_list() -> dict:
             continue
         row = {"id": pid, "title": title, "fam": fam, "pit": m.get("pit") or "",
                "cluster": m.get("cluster") or "", "why": f"L{fam:g}"}
-        if fam >= 3:
+        if fam >= 3 and m.get("paused"):
+            row["paused"] = m["paused"]
+            paused.append(row)
+        elif fam >= 3:
             open_.append(row)
         elif hist_max.get(pid, 0) >= 3:
             row["why"] = f"L{hist_max[pid]:g} → L{fam:g}"
             closed.append(row)
     key = lambda r: (-r["fam"], r["id"])
-    return {"open": sorted(open_, key=key), "closed": sorted(closed, key=key)}
+    return {"open": sorted(open_, key=key), "closed": sorted(closed, key=key),
+            "paused": sorted(paused, key=key)}
 
 
 # ------------------------------------------------------------ mock 抽题 ----
@@ -1257,6 +1263,125 @@ def mock_drop(mid: str) -> dict:
     return {"ok": True}
 
 
+
+# ------------------------------------------------------------------ 讲题 ------
+# 每天从经典题单里抽两道已经熟(L1 / L1.5 / L2)的题, 开口讲一遍 —— L0 那一档就是「英语讲得清」。
+# 跟 mock 分开记: mock 量的是没见过的题能不能做对, 这里量的是会的题讲不讲得清, 混一起两边的周统计都会脏。
+EXPLAIN_LIST = "Blind 75"
+EXPLAIN_LEVELS = (1, 2)       # 闭区间, 半档 1.5 也算
+EXPLAIN_COUNT = 2
+
+
+def read_explains() -> list:
+    return read_jsonl(EXPLAIN_LOG)
+
+
+def _write_explains(rows: list):
+    tmp = EXPLAIN_LOG.with_suffix(".jsonl.tmp")
+    tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+    os.replace(tmp, EXPLAIN_LOG)
+
+
+def explain_pool() -> list:
+    """EXPLAIN_LIST 里当前熟练度落在 EXPLAIN_LEVELS 的题(暂停的不要)。熟练度现读 meta.json,
+    升到 L0 / 掉到 L2.5 以下的题自然出池。"""
+    lists = read_lists()
+    d = (lists.get("lists") or {}).get(EXPLAIN_LIST) or {}
+    want = {}
+    for cat, items in (d.get("categories") or {}).items():
+        for it in items:
+            want.setdefault(it[0], (it[1], cat))
+    lo, hi = EXPLAIN_LEVELS
+    out = []
+    for pid, _, folder in scan_folders():
+        if pid not in want:
+            continue
+        m = read_meta(folder)
+        fam = fam_level(m)
+        if fam is None or not (lo <= fam <= hi) or m.get("paused"):
+            continue
+        title, cat = want[pid]
+        out.append({"id": pid, "title": m.get("title") or title, "src": f"{EXPLAIN_LIST} · {cat}",
+                    "fam": fam, "slug": m.get("slug") or ""})
+    return out
+
+
+def explain_state() -> dict:
+    rows = read_explains()
+    pool = explain_pool()
+    stat = {}
+    for r in rows:
+        for p in r.get("problems", []):
+            s = stat.setdefault(p["id"], {"n": 0, "clear": 0})
+            s["n"] += 1
+            if (r.get("results") or {}).get(str(p["id"])) is True:
+                s["clear"] += 1
+    done = sum(1 for p in pool if stat.get(p["id"], {}).get("clear"))
+    return {"rows": rows, "pool": len(pool), "cleared": done,
+            "list": EXPLAIN_LIST, "levels": list(EXPLAIN_LEVELS), "count": EXPLAIN_COUNT}
+
+
+def draw_explain() -> dict:
+    """抽今天的讲题。一天一轮: 今天已经抽过就原样返回(要换先 drop)。
+    排序 = (讲清楚过几次, 被抽过几次, 随机): 没讲清楚过的先来, 卡住的题下一轮还会优先回来。"""
+    import random
+    today = today_str()
+    with _REVIEW_LOCK:
+        rows = read_explains()
+        hit = next((r for r in rows if r.get("date") == today), None)
+        if hit:
+            return {"ok": True, "row": hit, "again": True}
+        pool = explain_pool()
+        if len(pool) < EXPLAIN_COUNT:
+            return {"ok": False, "error": f"{EXPLAIN_LIST} 里 L{EXPLAIN_LEVELS[0]}–L{EXPLAIN_LEVELS[1]} 的题不够 {EXPLAIN_COUNT} 道"}
+        n, clear = {}, {}
+        for r in rows:
+            for p in r.get("problems", []):
+                n[p["id"]] = n.get(p["id"], 0) + 1
+                if (r.get("results") or {}).get(str(p["id"])) is True:
+                    clear[p["id"]] = clear.get(p["id"], 0) + 1
+        pool.sort(key=lambda p: (clear.get(p["id"], 0), n.get(p["id"], 0), random.random()))
+        pick = pool[:EXPLAIN_COUNT]
+        try:
+            idx = {x["id"]: x for x in scaffold.load_index()}
+        except Exception:
+            idx = {}
+        for p in pick:
+            x = idx.get(p["id"]) or {}
+            p["slug"] = p["slug"] or x.get("slug") or ""
+            p["difficulty"] = x.get("difficulty") or ""
+        row = {"date": today, "ts": int(time.time()), "problems": pick, "results": {}}
+        with EXPLAIN_LOG.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return {"ok": True, "row": row}
+
+
+def explain_result(day: str, pid: int, clear) -> dict:
+    """记一道讲得怎么样: True = 讲清楚了, False = 卡住了, None = 清掉重记。不碰 familiarity —— 升不升 L0 自己判断。"""
+    with _REVIEW_LOCK:
+        rows = read_explains()
+        hit = next((r for r in rows if r.get("date") == day), None)
+        if not hit or not any(p.get("id") == pid for p in hit.get("problems", [])):
+            return {"ok": False, "error": "没这天 / 这天没这题"}
+        res = hit.setdefault("results", {})
+        if clear is None:
+            res.pop(str(pid), None)
+        else:
+            res[str(pid)] = bool(clear)
+        _write_explains(rows)
+    return {"ok": True, "row": hit}
+
+
+def explain_drop(day: str) -> dict:
+    """撤掉某天那一轮(想换题)。题放回池子, 下次 draw 重抽。"""
+    with _REVIEW_LOCK:
+        rows = read_explains()
+        keep = [r for r in rows if r.get("date") != day]
+        if len(keep) == len(rows):
+            return {"ok": False, "error": "没这天"}
+        _write_explains(keep)
+    return {"ok": True}
+
 # ------------------------------------------------------------------- http ----
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, body, ctype="application/json"):
@@ -1336,6 +1461,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, weak_list())
         if path == "/api/mock":
             return self._send(200, {"mocks": read_mocks()})
+        if path == "/api/explain":
+            return self._send(200, explain_state())
         if path == "/api/notes":
             return self._send(200, list_notes())
         m = re.match(r"^/api/notes/(.+)$", path)
@@ -1383,6 +1510,20 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(400, {"ok": False, "error": "缺 id"})
                 return self._send(200, mock_result(str(body.get("mid") or ""), pid,
                                                    body.get("ac"), body.get("pattern")))
+            return self._send(400, {"ok": False, "error": "op 只能是 draw / result / drop"})
+        if path == "/api/explain":
+            body = self._body_json()
+            op = body.get("op")
+            if op == "draw":
+                return self._send(200, draw_explain())
+            if op == "drop":
+                return self._send(200, explain_drop(str(body.get("date") or "")))
+            if op == "result":
+                try:
+                    pid = int(body.get("id"))
+                except (TypeError, ValueError):
+                    return self._send(400, {"ok": False, "error": "缺 id"})
+                return self._send(200, explain_result(str(body.get("date") or ""), pid, body.get("clear")))
             return self._send(400, {"ok": False, "error": "op 只能是 draw / result / drop"})
         if path == "/api/scratch":
             return self._send(200, append_scratch(self._body_json().get("text", "")))

@@ -1,5 +1,11 @@
 # 556. Next Greater Element III
 
+
+## pass3
+还是一个问题，怎么recap permuation，怎么处理变体，很烦
+
+## pass2
+
 换皮permutation
 1. 怎么把int转list，怎么写回（有更好的解吗）
 2. permutation处理重复

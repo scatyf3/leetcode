@@ -2013,6 +2013,7 @@ function todayHTML() {
 let WEAK = null;
 let MOCKS = null;
 let MOCK_TIMER = null;
+let EXPLAIN = null;        // /api/explain: { rows, pool, cleared, list, levels, count }
 const lcUrl = (p) => (p.slug ? `https://leetcode.com/problems/${p.slug}/`
   : `https://leetcode.com/problemset/?search=${p.id}`);
 
@@ -2040,6 +2041,28 @@ function mockWeeks() {
   return [...wk.entries()].sort((a, b) => b[0].localeCompare(a[0])).slice(0, 8);
 }
 
+// 弱题太多(几十道)全列出来没法下手 —— 每天随机抽 WEAK_N 道, 抽中的存 localStorage(同一天刷新不变),
+// 抽中的题关掉了就从剩下的补上。「换一批」重抽, 「全部」看整张表。
+const WEAK_N = 3;
+let WEAK_ALL = false;
+const WEAK_KEY = 'lc-weak-pick';
+function weakPick(open, reroll = false) {
+  if (open.length <= WEAK_N) return open;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(WEAK_KEY) || 'null'); } catch { /* bad json */ }
+  const byIdW = new Map(open.map((r) => [r.id, r]));
+  const keep = (!reroll && saved && saved.date === todayStr() ? saved.ids : []).filter((id) => byIdW.has(id));
+  const rest = open.filter((r) => !keep.includes(r.id) && !(reroll && saved && saved.ids.includes(r.id)));
+  const pool = rest.length >= WEAK_N - keep.length ? rest : open.filter((r) => !keep.includes(r.id));
+  for (let i = pool.length - 1; i > 0; i--) {         // 洗牌
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  const ids = [...keep, ...pool.slice(0, WEAK_N - keep.length).map((r) => r.id)];
+  try { localStorage.setItem(WEAK_KEY, JSON.stringify({ date: todayStr(), ids })); } catch { /* private mode */ }
+  return ids.map((id) => byIdW.get(id));
+}
+
 function drillHTML() {
   const recs = byId();
   const chip = (id, title) => {
@@ -2052,14 +2075,20 @@ function drillHTML() {
   const W = WEAK || { open: [], closed: [] };
   const wrow = (r) => `<div class="dr-w">
       ${chip(r.id, r.title)}
-      <span class="dr-why">${esc(r.why)}</span>
+      <span class="dr-why">${esc(r.why)}<button class="dr-skip" data-skip="${r.id}"
+        title="太刁钻不值得攻: 暂停复习, 也不再进攻坚。顶栏 ⏸ 里恢复">⏸ 暂停</button></span>
       ${r.pit ? `<span class="dr-pit"><b>坑</b>${esc(r.pit)}</span>` : '<span class="dr-pit none" title="打开题目在「坑」里写一行">没写坑</span>'}
       ${r.cluster ? `<span class="dr-cl" title="变体簇">${esc(r.cluster)}</span>`
         : '<span class="dr-cl none" title="在详情页标签栏挂变体簇">没挂簇</span>'}</div>`;
+  const shown = WEAK_ALL ? W.open : weakPick(W.open);
   const weak = `<div class="dr-col">
       <div class="pc-sub-h" title="当前熟练度 L3 / L3.5 / L4 的题 · 降到 L2.5 及以上就关掉">
-        <b>弱题 · 开着 ${W.open.length}</b><span class="hint">已关 ${W.closed.length}</span></div>
-      ${W.open.length ? W.open.map(wrow).join('') : '<p class="empty-hint">没有开着的弱题</p>'}</div>`;
+        <b>弱题 · 开着 ${W.open.length}</b><span class="hint">已关 ${W.closed.length}</span>
+        ${(W.paused || []).length ? `<span class="hint" title="${esc(W.paused.map((r) => '#' + r.id + ' ' + r.title).join('\n'))}">暂停 ${W.paused.length}</span>` : ''}
+        ${W.open.length > WEAK_N ? `<span class="dr-wbtns">${WEAK_ALL ? ''
+          : '<button class="dr-wb" data-weak="reroll" title="从开着的弱题里重新随机抽">换一批</button>'}
+          <button class="dr-wb" data-weak="all">${WEAK_ALL ? `只看抽到的 ${WEAK_N} 道` : `全部 ${W.open.length}`}</button></span>` : ''}</div>
+      ${shown.length ? shown.map(wrow).join('') : '<p class="empty-hint">没有开着的弱题</p>'}</div>`;
 
   // mock
   const cur = (MOCKS || []).slice().reverse().find(mockOpen);
@@ -2097,7 +2126,50 @@ function drillHTML() {
   }</tbody></table>` : '<p class="empty-hint">还没做过 mock。</p>';
 
   return `<div class="dr-grid">${weak}
-      <div class="dr-col"><div class="pc-sub-h" title="每周 1 次 · 只记 AC 和范式判断"><b>Mock</b></div>${mock}${hist}</div></div>`;
+      <div class="dr-col"><div class="pc-sub-h" title="每周 1 次 · 只记 AC 和范式判断"><b>Mock</b></div>${mock}${hist}</div>
+      ${explainHTML(chip)}</div>`;
+}
+
+// 讲题: 每天从经典题单里抽两道 L1–L2 的题, 不看笔记开口讲一遍(L0 = 英语讲得清)。
+// 抽题 / 记结果在 server(explain.jsonl), 一天一轮; 讲清楚没讲清楚只记 ✓✗, 升不升 L0 自己在详情页改。
+function explainHTML(chip) {
+  const E = EXPLAIN;
+  if (!E || !Array.isArray(E.rows)) return '';
+  const lv = `L${E.levels[0]}–L${E.levels[1]}`;
+  const head = `<div class="pc-sub-h" title="${esc(E.list)} 里当前 ${lv} 的题 · 讲清楚过的往后排, 卡住的下一轮优先回来">
+      <b>讲题</b><span class="hint">${esc(E.list)} · ${lv} · 讲清楚过 ${E.cleared}/${E.pool}</span></div>`;
+  const today = todayStr();
+  const cur = E.rows.find((r) => r.date === today);
+  let box;
+  if (cur) {
+    const res = cur.results || {};
+    const yn = (p, v, t) => {
+      const on = res[p.id] === v;
+      return `<button class="dr-yn${on ? ' on ' + (v ? 'y' : 'n') : ''}" data-ex-day="${esc(cur.date)}"
+        data-id="${p.id}" data-v="${v ? 1 : 0}" data-on="${on ? 1 : 0}">${t}</button>`;
+    };
+    const left = cur.problems.filter((p) => res[p.id] === undefined).length;
+    box = `<div class="dr-mock-cur">
+        <div class="dr-mock-h"><b>今天 · ${esc(cur.date.slice(5))}</b>
+          <span class="hint">${left ? `还剩 ${left} 道` : '讲完了'}</span>
+          ${Object.keys(res).length ? '' : `<button class="dr-drop" data-ex-drop="${esc(cur.date)}" title="换两道: 撤掉今天这轮重抽">换</button>`}</div>
+        ${cur.problems.map((p) => `<div class="dr-mp">
+          ${chip(p.id, p.title)}
+          <a class="hint" href="${lcUrl(p)}" target="_blank" rel="noopener" title="题面">LC ↗</a>
+          <span class="dr-yns">讲清楚 ${yn(p, true, '✓')}${yn(p, false, '✗')}</span></div>`).join('')}
+        <p class="hint dr-ex-how">合上笔记, 开口讲(最好用英语): 题意一句话 → 暴力和瓶颈 → 关键观察 → 算法 → 复杂度 → 一个边界。卡住或要回去翻才想起来就记 ✗。</p></div>`;
+  } else {
+    box = `<div class="dr-mock-cur"><button class="dr-draw" data-ex-draw="1"
+      title="从 ${esc(E.list)} 的 ${lv} 题里抽 · 没讲清楚过的优先">抽今天的 ${E.count} 道</button></div>`;
+  }
+  const past = E.rows.filter((r) => r.date !== today).slice(-7).reverse();
+  const mark = (r, p) => {
+    const v = (r.results || {})[p.id];
+    return `<span class="dr-ex-p ${v === true ? 'y' : v === false ? 'n' : ''}" title="${esc(p.title)}">${p.id}${v === true ? '✓' : v === false ? '✗' : '·'}</span>`;
+  };
+  const hist = past.length ? `<table class="dr-hist"><tbody>${past.map((r) => `<tr><td>${esc(mmdd(r.date))}</td>
+      <td>${r.problems.map((p) => mark(r, p)).join(' ')}</td></tr>`).join('')}</tbody></table>` : '';
+  return `<div class="dr-col">${head}${box}${hist}</div>`;
 }
 
 // ---- 专题(plan.topics): 按小节排的一组题, 不计进 NC150 进度、mock 不抽 ---------------
@@ -2146,6 +2218,8 @@ async function renderDrill() {
   const jobs = [];
   if (WEAK === null) jobs.push(api('/api/weak').then((r) => { WEAK = r; }).catch(() => { WEAK = { open: [], closed: [] }; }));
   if (MOCKS === null) jobs.push(api('/api/mock').then((r) => { MOCKS = r.mocks || []; }).catch(() => { MOCKS = []; }));
+  // 讲题是后加的: 旧 server 没这个接口就不画那一栏, 不影响攻坚 / mock
+  if (EXPLAIN === null) jobs.push(api('/api/explain').then((r) => { EXPLAIN = r; }).catch(() => { EXPLAIN = {}; }));
   await Promise.all(jobs);
   const box = $('#gr-drill');
   if (!box) return;
@@ -2195,6 +2269,44 @@ async function renderDrill() {
     }
     renderDrill();
   }));
+  box.querySelectorAll('[data-weak]').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.weak === 'all') WEAK_ALL = !WEAK_ALL;
+    else weakPick(WEAK.open, true);
+    renderDrill();
+  }));
+  box.querySelectorAll('[data-skip]').forEach((b) => b.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    if (isReadOnly()) return;
+    WEAK = null;
+    await setPaused(+b.dataset.skip, true);          // 同一个 meta.paused: 复习队列和攻坚一起退出
+    renderDrill();
+  }));
+  const ex = (body) => api('/api/explain', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const exDraw = box.querySelector('[data-ex-draw]');
+  if (exDraw) exDraw.addEventListener('click', async () => {
+    if (isReadOnly()) return;
+    exDraw.disabled = true;
+    const r = await ex({ op: 'draw' });
+    if (!r || r.ok === false) { flash((r && r.error) || '抽不出来'); exDraw.disabled = false; return; }
+    EXPLAIN = null; renderDrill();
+  });
+  box.querySelectorAll('[data-ex-day]').forEach((b) => b.addEventListener('click', async () => {
+    if (isReadOnly()) return;
+    // 再点一次亮着的那个 = 清掉重记
+    const clear = b.dataset.on === '1' ? null : b.dataset.v === '1';
+    const r = await ex({ op: 'result', date: b.dataset.exDay, id: +b.dataset.id, clear });
+    if (!r || r.ok === false) return void flash((r && r.error) || '记不上');
+    EXPLAIN = null; renderDrill();
+  }));
+  const exDrop = box.querySelector('[data-ex-drop]');
+  if (exDrop) exDrop.addEventListener('click', async () => {
+    if (isReadOnly()) return;
+    await ex({ op: 'drop', date: exDrop.dataset.exDrop });
+    const r = await ex({ op: 'draw' });
+    if (!r || r.ok === false) flash((r && r.error) || '抽不出来');
+    EXPLAIN = null; renderDrill();
+  });
   const drop = box.querySelector('[data-drop]');
   if (drop) drop.addEventListener('click', async () => {
     if (isReadOnly()) return;

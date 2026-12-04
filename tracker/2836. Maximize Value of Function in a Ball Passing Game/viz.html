@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>倍增：传球 k 次</title>
+<!--
+  看板「🎞 可视化」tab 用 iframe srcdoc 加载本文件, 并在 <html> 上注入 data-theme。
+  约定(和对话里填空版一致):
+    nxt[j][x]  = x 走 2^j 步后停在哪
+    gain[j][x] = 这 2^j 步里收到球的人编号之和, 不含起点 x, 含终点
+  ① 建表: 点表格格子, 看 2^j 步怎么拆成前后两段 2^(j-1) 步
+  ② walk: 按 k 的二进制位逐位跳, 和逐步暴力走 k 步对账
+  递推式的代码藏在「揭晓代码」里, 先看图自己推。
+-->
+<style>
+:root{
+  --bg:#ebebef; --card:#ffffff; --line:#d4d4da; --fg:#3c3c43; --dim:#67676c; --faint:#b4b4bc;
+  --A:#2563eb; --Asoft:#dbe6fd; --B:#c2410c; --Bsoft:#fde7d7;
+  --W:#7c3aed; --Wsoft:#ece4fd; --ok:#15803d;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#2a2b32; --card:#1b1b1f; --line:#3c3d45; --fg:#dfdfd6; --dim:#98989f; --faint:#55555e;
+    --A:#60a5fa; --Asoft:#1e3355; --B:#fb923c; --Bsoft:#4a2a17;
+    --W:#a78bfa; --Wsoft:#33284d; --ok:#4ade80;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#2a2b32; --card:#1b1b1f; --line:#3c3d45; --fg:#dfdfd6; --dim:#98989f; --faint:#55555e;
+  --A:#60a5fa; --Asoft:#1e3355; --B:#fb923c; --Bsoft:#4a2a17;
+  --W:#a78bfa; --Wsoft:#33284d; --ok:#4ade80;
+}
+*{box-sizing:border-box}
+body{margin:0;padding:14px 16px 18px;background:var(--bg);color:var(--fg);font:13.5px/1.6 var(--sans)}
+h1{font-size:15px;margin:0 0 4px}
+h2{font-size:13.5px;margin:0 0 8px}
+.lead{color:var(--dim);font-size:12.5px;margin:0 0 10px}
+.dim{color:var(--dim)}
+.mono{font-family:var(--mono)}
+.cA{color:var(--A);font-weight:700} .cB{color:var(--B);font-weight:700} .cW{color:var(--W);font-weight:700}
+
+.inputs{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:12px;font-size:12.5px}
+.inputs input{font:12.5px var(--mono);padding:3px 6px;border:1px solid var(--line);border-radius:5px;
+  background:var(--card);color:var(--fg)}
+.inputs input#recv{width:190px} .inputs input#kk{width:90px}
+button{font:12px var(--sans);padding:3px 9px;border:1px solid var(--line);border-radius:5px;
+  background:var(--card);color:var(--fg);cursor:pointer}
+button:hover{border-color:var(--dim)}
+button:disabled{opacity:.4;cursor:default}
+.err{color:var(--B);font-size:12px}
+
+.top{display:flex;flex-wrap:wrap;gap:14px 22px;align-items:flex-start}
+svg.graph{display:block;background:var(--card);border:1px solid var(--line);border-radius:8px}
+.edge{stroke:var(--faint);stroke-width:1.4;fill:none}
+.edge.on{stroke:var(--fg);stroke-width:2}
+.edge.onW{stroke:var(--W);stroke-width:2.2}
+.node{fill:var(--card);stroke:var(--dim);stroke-width:1.4}
+.node.x{stroke:var(--A);stroke-width:3}
+.node.mid{fill:var(--Asoft);stroke:var(--A);stroke-width:2}
+.node.end{fill:var(--Bsoft);stroke:var(--B);stroke-width:2.6}
+.node.start{stroke:var(--W);stroke-width:3;stroke-dasharray:4 2}
+.node.now{fill:var(--Wsoft);stroke:var(--W);stroke-width:3}
+.nlab{font:600 13px var(--mono);text-anchor:middle;dominant-baseline:central;fill:var(--fg);pointer-events:none}
+.tag{font:10.5px var(--sans);text-anchor:middle;fill:var(--dim)}
+.tag.A{fill:var(--A)} .tag.B{fill:var(--B)} .tag.W{fill:var(--W)}
+
+.tables{display:flex;flex-wrap:wrap;gap:10px 16px}
+table{border-collapse:collapse;font:12px var(--mono)}
+th,td{border:1px solid var(--line);padding:1px 4px;text-align:center;min-width:28px;height:24px}
+th{color:var(--dim);font-weight:500;white-space:nowrap}
+td{background:var(--card);color:var(--dim);cursor:pointer}
+td:hover{color:var(--fg);outline:1px solid var(--dim);outline-offset:-1px}
+td.cur{outline:2px solid var(--fg);outline-offset:-2px;color:var(--fg);font-weight:700}
+td.fA{background:var(--Asoft);color:var(--A);font-weight:700}
+td.fB{background:var(--Bsoft);color:var(--B);font-weight:700}
+td.used{background:var(--Wsoft);color:var(--W);font-weight:700}
+td.bit{cursor:default;font-weight:700;color:var(--faint)}
+td.bit.one{color:var(--W)}
+td.bit:hover{outline:none}
+caption{caption-side:top;text-align:left;font:12px var(--sans);color:var(--dim);padding-bottom:3px}
+
+.panel{margin-top:14px;padding-top:10px;border-top:1px dashed var(--line)}
+.explain{font:13px/1.9 var(--mono)}
+.explain .row{display:flex;gap:8px;align-items:baseline}
+.explain .lab{font:12px var(--sans);color:var(--dim);min-width:64px}
+.path{font:13px var(--mono);margin:6px 0 2px;padding:6px 8px;background:var(--card);border:1px solid var(--line);border-radius:6px;overflow-x:auto;white-space:nowrap}
+.path .x{color:var(--faint);text-decoration:line-through}
+.path .arr{color:var(--faint);padding:0 3px}
+details{margin-top:8px;font-size:12.5px}
+summary{cursor:pointer;color:var(--dim)}
+pre{margin:6px 0 0;padding:8px 10px;background:var(--card);border:1px solid var(--line);border-radius:6px;font:12.5px/1.6 var(--mono);overflow-x:auto}
+
+.ctrl{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-bottom:8px;font-size:12.5px}
+.ctrl select{font:12.5px var(--mono);padding:2px 4px;border:1px solid var(--line);border-radius:5px;background:var(--card);color:var(--fg)}
+.bits{display:inline-flex;gap:2px;font:13px var(--mono)}
+.bits span{display:inline-block;width:18px;text-align:center;border-radius:3px;color:var(--faint)}
+.bits span.one{color:var(--W);font-weight:700}
+.bits span.done{background:var(--Wsoft)}
+.bits span.next{outline:1.5px solid var(--W)}
+table.trace td{cursor:default;color:var(--fg)}
+table.trace td:hover{outline:none}
+table.trace tr.skip td{color:var(--faint)}
+table.trace tr.last td{background:var(--Wsoft)}
+.final{margin-top:8px;font-size:13px}
+.ok{color:var(--ok);font-weight:700}
+.bad{color:var(--B);font-weight:700}
+.starts{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;font:12px var(--mono)}
+.starts span{padding:1px 6px;border:1px solid var(--line);border-radius:4px;background:var(--card);cursor:pointer}
+.starts span.best{border-color:var(--ok);color:var(--ok);font-weight:700}
+.starts span.sel{outline:2px solid var(--W);outline-offset:-1px}
+</style>
+</head>
+<body>
+<h1>倍增：从 x 传 k 次球，一次跳 2<sup>j</sup> 步</h1>
+<p class="lead">nxt[j][x]：x 走 2<sup>j</sup> 步后停在哪；gain[j][x]：这 2<sup>j</sup> 步里收到球的人的编号之和（<b>不含起点 x，含终点</b>）。</p>
+
+<div class="inputs">
+  <label>receiver <input id="recv" spellcheck="false"></label>
+  <label>k <input id="kk" type="number" min="1" max="1000000"></label>
+  <button data-preset="0">示例 1</button>
+  <button data-preset="1">示例 2</button>
+  <button data-preset="2">尾巴+环</button>
+  <span class="err" id="err"></span>
+</div>
+
+<div id="app"></div>
+
+<script>
+const PRESETS = [
+  { r: [2, 0, 1], k: 4 },
+  { r: [1, 1, 1, 2, 3], k: 3 },
+  { r: [1, 2, 0, 2, 3, 4], k: 13 },
+]
+let R, K, n, LOG, nxt, gain
+let mode = 'table'                 // 'table': 解释某个格子 | 'walk': 按位跳
+let sel = { j: 0, x: 0 }
+let wStart = 0, wStep = 0          // walk: 起点, 已处理的位数(0..LOG)
+
+const $ = (s) => document.querySelector(s)
+
+function build() {
+  n = R.length
+  LOG = K.toString(2).length
+  nxt = [R.slice()]
+  gain = [R.slice()]
+  for (let j = 0; j < LOG - 1; j++) {
+    const pn = nxt[j], pg = gain[j]
+    nxt.push(pn.map((m) => pn[m]))
+    gain.push(pg.map((g, x) => g + pg[pn[x]]))
+  }
+}
+
+// 逐步暴力: 从 s 走 t 步, 返回经过的点(不含 s)
+function stepPath(s, t) { const p = []; let u = s; for (let i = 0; i < t; i++) { u = R[u]; p.push(u) } return p }
+function brute(s) { let u = s, sc = s; for (let i = 0; i < K; i++) { u = R[u]; sc += u } return sc }
+
+// walk 的每一位
+function walkStates(s) {
+  const st = [{ node: s, score: s }]
+  for (let j = 0; j < LOG; j++) {
+    const { node, score } = st[j]
+    st.push(Math.floor(K / 2 ** j) % 2 ? { node: nxt[j][node], score: score + gain[j][node], used: true } : { node, score, used: false })
+  }
+  return st
+}
+
+// ---------- 图 ----------
+const W = 300, H = 270, CX = W / 2, CY = H / 2 + 4, RAD = 16
+function layout() {
+  const r = Math.min(W, H) / 2 - 38
+  return R.map((_, i) => {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / n
+    return [CX + r * Math.cos(a), CY + r * Math.sin(a)]
+  })
+}
+function graphSVG(nodeCls, edgeCls, tags) {
+  const P = layout()
+  let s = `<svg class="graph" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="receiver 函数图">
+    <defs>${['', 'on', 'onW'].map((c) => `<marker id="ar${c}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(${c === 'onW' ? '--W' : c === 'on' ? '--fg' : '--faint'})"/></marker>`).join('')}</defs>`
+  R.forEach((t, u) => {
+    const c = edgeCls[u] || '', m = `url(#ar${c})`
+    const [x1, y1] = P[u]
+    if (t === u) {
+      // 自环: 朝外画一个小圈
+      const dx = x1 - CX, dy = y1 - CY, L = Math.hypot(dx, dy) || 1, ux = dx / L, uy = dy / L
+      const px = -uy, py = ux
+      const ax = x1 + ux * RAD + px * 7, ay = y1 + uy * RAD + py * 7
+      const bx = x1 + ux * RAD - px * 7, by = y1 + uy * RAD - py * 7
+      s += `<path class="edge ${c}" marker-end="${m}" d="M${ax},${ay} C${ax + ux * 30 + px * 14},${ay + uy * 30 + py * 14} ${bx + ux * 30 - px * 14},${by + uy * 30 - py * 14} ${bx},${by}"/>`
+      return
+    }
+    const [x2, y2] = P[t]
+    const dx = x2 - x1, dy = y2 - y1, L = Math.hypot(dx, dy)
+    const qx = (x1 + x2) / 2 - (dy / L) * L * 0.15, qy = (y1 + y2) / 2 + (dx / L) * L * 0.15
+    const sx = x1 + ((qx - x1) / Math.hypot(qx - x1, qy - y1)) * RAD, sy = y1 + ((qy - y1) / Math.hypot(qx - x1, qy - y1)) * RAD
+    const ex = x2 + ((qx - x2) / Math.hypot(qx - x2, qy - y2)) * (RAD + 1), ey = y2 + ((qy - y2) / Math.hypot(qx - x2, qy - y2)) * (RAD + 1)
+    s += `<path class="edge ${c}" marker-end="${m}" d="M${sx},${sy} Q${qx},${qy} ${ex},${ey}"/>`
+  })
+  P.forEach(([x, y], i) => {
+    s += `<circle class="node ${nodeCls[i] || ''}" cx="${x}" cy="${y}" r="${RAD}" data-node="${i}" style="cursor:pointer"/>`
+    s += `<text class="nlab" x="${x}" y="${y}">${i}</text>`
+    if (tags[i]) {
+      const dx = x - CX, dy = y - CY, L = Math.hypot(dx, dy) || 1
+      s += `<text class="tag ${tags[i][1]}" x="${x - (dx / L) * 30}" y="${y - (dy / L) * 30 + 4}">${tags[i][0]}</text>`
+    }
+  })
+  return s + '</svg>'
+}
+
+// ---------- 表 ----------
+function tableHTML(name, T, cls) {
+  let t = `<table><caption>${name}[j][x]</caption><tr><th>j \\ x</th>`
+  for (let x = 0; x < n; x++) t += `<th>${x}</th>`
+  t += `<th title="k 的第 j 位">k 位</th></tr>`
+  for (let j = 0; j < LOG; j++) {
+    t += `<tr><th>${j} <span class="dim">(${2 ** j}步)</span></th>`
+    for (let x = 0; x < n; x++) t += `<td class="${cls(j, x)}" data-j="${j}" data-x="${x}">${T[j][x]}</td>`
+    const b = Math.floor(K / 2 ** j) % 2
+    t += `<td class="bit ${b ? 'one' : ''}">${b}</td></tr>`
+  }
+  return t + '</table>'
+}
+
+function pathHTML(x, j) {
+  const half = 2 ** (j - 1)
+  if (2 ** j > 40) return `<div class="dim" style="font-size:12px">2<sup>${j}</sup> = ${2 ** j} 步太长，不逐个列出。</div>`
+  if (j === 0) {
+    const e = R[x]
+    return `<div class="path"><span class="x">${x}</span><span class="arr">→</span><span class="cB">${e}</span></div>`
+  }
+  const p = stepPath(x, 2 ** j)
+  let s = `<div class="path"><span class="x">${x}</span>`
+  p.forEach((v, i) => { s += `<span class="arr">→</span><span class="${i < half ? 'cA' : 'cB'}">${v}</span>` })
+  return s + '</div>'
+}
+
+function explainTable() {
+  const { j, x } = sel
+  if (j === 0) {
+    const e = R[x]
+    return `<h2>格子 (j=0, x=${x})：走 1 步</h2>
+      ${pathHTML(x, 0)}
+      <div class="explain">
+        <div class="row"><span class="lab">停在</span>receiver[${x}] = <span class="cB">${e}</span>　→ nxt[0][${x}] = ${e}</div>
+        <div class="row"><span class="lab">收到球</span>只有 <span class="cB">${e}</span>，起点 ${x} 不算　→ gain[0][${x}] = ${e}</div>
+      </div>
+      <p class="dim" style="font-size:12px;margin:6px 0 0">所以第 0 层的 nxt 和 gain 都等于 receiver。点下面几层的格子看怎么拼。</p>`
+  }
+  const h = 2 ** (j - 1), mid = nxt[j - 1][x], end = nxt[j - 1][mid], a = gain[j - 1][x], b = gain[j - 1][mid]
+  return `<h2>格子 (j=${j}, x=${x})：走 ${2 ** j} 步 = 前 ${h} 步 + 后 ${h} 步</h2>
+    ${pathHTML(x, j)}
+    <div class="explain">
+      <div class="row"><span class="lab cA">① 前半段</span>从 ${x} 走 ${h} 步：停在 nxt[${j - 1}][${x}] = <span class="cA">${mid}</span>，得分 gain[${j - 1}][${x}] = <span class="cA">${a}</span></div>
+      <div class="row"><span class="lab cB">② 后半段</span>从 <span class="cA">${mid}</span> 再走 ${h} 步：停在 nxt[${j - 1}][${mid}] = <span class="cB">${end}</span>，得分 gain[${j - 1}][${mid}] = <span class="cB">${b}</span></div>
+      <div class="row"><span class="lab">合起来</span>nxt[${j}][${x}] = <span class="cB">${end}</span>　gain[${j}][${x}] = <span class="cA">${a}</span> + <span class="cB">${b}</span> = <b>${a + b}</b></div>
+    </div>
+    <p class="dim" style="font-size:12px;margin:6px 0 0">mid = ${mid} 是前半段的终点（算在 <span class="cA">${a}</span> 里），又是后半段的起点（不算在 <span class="cB">${b}</span> 里），所以只算一次。位置不累加，只看最后停在哪。</p>
+    <details><summary>揭晓代码（先自己推）</summary><pre>pn, pg = nxt[-1], gain[-1]
+nxt.append([pn[pn[x]] for x in range(n)])
+gain.append([pg[x] + pg[pn[x]] for x in range(n)])</pre></details>`
+}
+
+function explainWalk(st) {
+  const cur = st[wStep]
+  let bits = '<span class="bits">'
+  for (let j = LOG - 1; j >= 0; j--) {
+    const b = Math.floor(K / 2 ** j) % 2
+    bits += `<span class="${b ? 'one' : ''} ${j < wStep ? 'done' : ''} ${j === wStep ? 'next' : ''}" title="第 ${j} 位">${b}</span>`
+  }
+  bits += '</span>'
+  let tr = `<table class="trace"><tr><th>j</th><th>第 j 位</th><th>动作</th><th>node</th><th>score</th></tr>
+    <tr><td>—</td><td>—</td><td style="text-align:left">score = start</td><td>${st[0].node}</td><td>${st[0].score}</td></tr>`
+  for (let j = 0; j < wStep; j++) {
+    const s0 = st[j], s1 = st[j + 1]
+    const act = s1.used
+      ? `跳 ${2 ** j} 步：+gain[${j}][${s0.node}]=${gain[j][s0.node]}，node=nxt[${j}][${s0.node}]`
+      : '这一位是 0，不跳'
+    tr += `<tr class="${s1.used ? '' : 'skip'} ${j === wStep - 1 ? 'last' : ''}"><td>${j}</td><td>${s1.used ? 1 : 0}</td><td style="text-align:left">${act}</td><td>${s1.node}</td><td>${s1.score}</td></tr>`
+  }
+  tr += '</table>'
+  const done = wStep === LOG
+  let fin = ''
+  if (done) {
+    const bf = brute(wStart)
+    fin = `<div class="final">从 ${wStart} 出发 score = <b class="cW">${cur.score}</b>；逐步暴力走 ${K} 步核对：${bf} ${bf === cur.score ? '<span class="ok">✓</span>' : '<span class="bad">✗</span>'}</div>`
+  }
+  const all = R.map((_, s) => walkStates(s)[LOG].score), best = Math.max(...all)
+  const opts = R.map((_, s) => `<option value="${s}" ${s === wStart ? 'selected' : ''}>${s}</option>`).join('')
+  return `<h2>按 k 的二进制位跳：k = ${K} = ${bits}<sub class="dim">₂</sub></h2>
+    <div class="ctrl">
+      <label>起点 <select id="wstart">${opts}</select></label>
+      <button id="wreset" ${wStep === 0 ? 'disabled' : ''}>⏮ 重置</button>
+      <button id="wnext" ${done ? 'disabled' : ''}>▶ 看第 ${Math.min(wStep, LOG - 1)} 位</button>
+      <button id="wend" ${done ? 'disabled' : ''}>⏭ 走完</button>
+      <span class="dim">一共只看 ${LOG} 位，暴力要走 ${K} 步</span>
+    </div>
+    ${tr}${fin}
+    <div class="final dim" style="font-size:12px">所有起点（点一个换起点，绿色是答案 ${best}）：</div>
+    <div class="starts">${all.map((v, s) => `<span data-start="${s}" class="${v === best ? 'best' : ''} ${s === wStart ? 'sel' : ''}">${s}: ${v}</span>`).join('')}</div>`
+}
+
+// ---------- 渲染 ----------
+function render() {
+  let nodeCls = {}, edgeCls = {}, tags = {}, cellCls
+  let panel
+  if (mode === 'table') {
+    const { j, x } = sel
+    // 这 2^j 步走过的边; 函数图上走 2n 步就把能走的边都走遍了
+    { let u = x; for (let i = 0; i < Math.min(2 ** j, 2 * n); i++) { edgeCls[u] = 'on'; u = R[u] } }
+    if (j === 0) {
+      const e = R[x]
+      nodeCls[x] = 'x'; nodeCls[e] = 'end'
+      tags[x] = ['x', 'A']; if (e !== x) tags[e] = ['终点', 'B']
+      cellCls = (jj, xx) => (jj === 0 && xx === x ? 'cur' : '')
+    } else {
+      const mid = nxt[j - 1][x], end = nxt[j][x]
+      nodeCls[x] = 'x'; nodeCls[mid] = 'mid'; nodeCls[end] = 'end'
+      tags[x] = ['x', 'A']
+      if (mid !== x) tags[mid] = ['mid', 'A']
+      if (end !== x && end !== mid) tags[end] = ['终点', 'B']
+      else tags[end] = [tags[end][0] + '/终点', 'B']
+      cellCls = (jj, xx) => [
+        jj === j && xx === x ? 'cur' : '',
+        jj === j - 1 && xx === x ? 'fA' : '',
+        jj === j - 1 && xx === mid ? 'fB' : '',
+      ].join(' ')
+    }
+    panel = explainTable()
+  } else {
+    const st = walkStates(wStart), cur = st[wStep]
+    // 走过的边: 从起点逐步走 (k 的低 wStep 位) 步, 函数图上最多 2n 步就把能走的边都走过了
+    const steps = K % 2 ** wStep
+    let u = wStart
+    for (let i = 0; i < Math.min(steps, 2 * n); i++) { edgeCls[u] = 'onW'; u = R[u] }
+    nodeCls[wStart] = 'start'; nodeCls[cur.node] = 'now'
+    tags[wStart] = ['起点', 'W']
+    if (cur.node !== wStart) tags[cur.node] = ['现在', 'W']
+    else tags[wStart] = ['起点/现在', 'W']
+    const usedAt = {}
+    for (let j = 0; j < wStep; j++) if (st[j + 1].used) usedAt[j] = st[j].node
+    cellCls = (jj, xx) => (usedAt[jj] === xx ? (jj === wStep - 1 ? 'used cur' : 'used') : '')
+    panel = explainWalk(st)
+  }
+
+  $('#app').innerHTML = `
+    <div class="top">
+      ${graphSVG(nodeCls, edgeCls, tags)}
+      <div>
+        <div class="tables">${tableHTML('nxt', nxt, cellCls)}${tableHTML('gain', gain, cellCls)}</div>
+        <div class="ctrl" style="margin-top:8px">
+          <button id="mTable" ${mode === 'table' ? 'disabled' : ''}>① 看建表</button>
+          <button id="mWalk" ${mode === 'walk' ? 'disabled' : ''}>② 看 walk</button>
+          <span class="dim">${mode === 'table' ? '点表格任意格子：<span class="cA">蓝</span>=前半段，<span class="cB">橙</span>=后半段' : '<span class="cW">紫色格子</span> = walk 用到的表项'}</span>
+        </div>
+      </div>
+    </div>
+    <section class="panel">${panel}</section>`
+
+  document.querySelectorAll('td[data-j]').forEach((td) => td.addEventListener('click', () => {
+    mode = 'table'; sel = { j: +td.dataset.j, x: +td.dataset.x }; render()
+  }))
+  document.querySelectorAll('circle[data-node]').forEach((c) => c.addEventListener('click', () => {
+    const v = +c.dataset.node
+    if (mode === 'table') sel = { j: sel.j, x: v }
+    else { wStart = v; wStep = 0 }
+    render()
+  }))
+  $('#mTable').onclick = () => { mode = 'table'; render() }
+  $('#mWalk').onclick = () => { mode = 'walk'; render() }
+  if (mode === 'walk') {
+    $('#wstart').onchange = (e) => { wStart = +e.target.value; wStep = 0; render() }
+    $('#wreset').onclick = () => { wStep = 0; render() }
+    $('#wnext').onclick = () => { wStep = Math.min(LOG, wStep + 1); render() }
+    $('#wend').onclick = () => { wStep = LOG; render() }
+    document.querySelectorAll('.starts span').forEach((sp) => sp.addEventListener('click', () => {
+      wStart = +sp.dataset.start; wStep = LOG; render()
+    }))
+  }
+}
+
+// ---------- 输入 ----------
+function load(r, k) {
+  R = r; K = k; build()
+  sel = { j: Math.min(2, LOG - 1), x: n - 1 }
+  wStart = n - 1; wStep = 0
+  $('#recv').value = R.join(', ')
+  $('#kk').value = K
+  $('#err').textContent = ''
+  render()
+}
+function fromInputs() {
+  const r = $('#recv').value.split(/[\s,\[\]]+/).filter(Boolean).map(Number)
+  const k = Number($('#kk').value)
+  const bad =
+    !r.length || r.length > 10 ? 'receiver 长度要在 1..10' :
+    r.some((v) => !Number.isInteger(v) || v < 0 || v >= r.length) ? `receiver 里每个数要在 0..${r.length - 1}` :
+    !Number.isInteger(k) || k < 1 || k > 1e6 ? 'k 要在 1..1000000（演示用，原题到 1e10）' : ''
+  if (bad) { $('#err').textContent = bad; return }
+  load(r, k)
+}
+$('#recv').addEventListener('change', fromInputs)
+$('#kk').addEventListener('change', fromInputs)
+document.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => {
+  const p = PRESETS[+b.dataset.preset]; load(p.r.slice(), p.k)
+}))
+load(PRESETS[2].r.slice(), PRESETS[2].k)
+</script>
+</body>
+</html>
