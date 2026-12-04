@@ -9,6 +9,7 @@ run:
 import random
 from itertools import combinations
 from typing import List
+import heapq
 
 
 class Solution:
@@ -24,13 +25,31 @@ class Solution:
         最小那条路径排好序的值, 长度 r+c-1
         Output: 例如 [1, 2, 3, 6, 7, 8]
         '''
-        # your code here
-        # need some comments to explain the logic of your code
-
-        '''
-        Dry Run:
-        Test Cases:
-        '''
+        m = len(grid)
+        n = len(grid[0])
+        h = []
+        for r in range(m):
+            for c in range(n):
+                heapq.heappush(h,(grid[r][c],r,c))
+        cnt = m+n-1
+        path = []
+        valid_start = [0] * m        # 每行最左边还能选的列
+        valid_end   = [n - 1] * m    # 每行最右边还能选的
+        
+        while cnt>0:
+            val,r,c=heapq.heappop(h)
+            if valid_start[r]<=c<=valid_end[r]:
+                cnt-=1
+                # update valid start/end
+                # 上面的行: 只能在 (r,c) 的左上, 所以列不能超过 c
+                for k in range(r):
+                    valid_end[k] = min(valid_end[k], c)
+                # 下面的行: 只能在 (r,c) 的右下, 所以列不能小于 c
+                for k in range(r + 1, m):
+                    valid_start[k] = max(valid_start[k], c)
+                path.append(val)
+        return path
+        
 
 
 # ---------------------------------------------------------------- 对拍 ---

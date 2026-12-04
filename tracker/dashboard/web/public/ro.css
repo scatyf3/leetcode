@@ -5,7 +5,7 @@
 .ro .scratch-box,               /* 随想速记 */
 .ro #note-new,
 .ro .tab-new,                   /* + 新解法 */
-.ro #save-note, .ro #sol-save, .ro #nt-save, .ro #doc-save,
+.ro #save-note, .ro #sol-save, .ro #sol-run, .ro #sol-out, .ro #d-solve,   /* ▶ 运行: 要本地 python */ .ro #nt-save, .ro #doc-save,
 .ro .ce-x, .ro .ce-input,       /* 标签的 ✕ 和 + tag 输入框 */
 .ro #meta-msg,                  /* "改动自动保存" */
 .ro #d-attempt, .ro #attempt-msg,   /* 「＋ 做了一遍」打卡: 写 attempts.jsonl, 只读站按不动 */

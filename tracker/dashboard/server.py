@@ -22,6 +22,7 @@ import mimetypes
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -320,6 +321,43 @@ def save_solution(pid: int, name: str, content: str) -> bool:
         return False
     f.write_text(content, encoding="utf-8")
     return True
+
+
+RUN_TIMEOUT = 20          # 秒; 死循环 / 暴力解跑太久就杀掉
+RUN_OUT_CAP = 200_000     # 字符; 循环里 print 刷屏时截断, 别把浏览器撑爆
+
+
+def run_solution(pid: int, name: str) -> dict | None:
+    """在题目文件夹里跑一个 .py(经 run_sol.py 兜底 List / ListNode 之类的名字), 返回输出。
+    跑的是磁盘上的文件 —— 前端在跑之前先存盘。"""
+    with db() as con:
+        r = con.execute("SELECT folder FROM problems WHERE id=?", (pid,)).fetchone()
+    if not r:
+        return None
+    folder = REPO / r["folder"]
+    f = sol_path(folder, name)
+    if f is None or not f.is_file():
+        return {"ok": False, "error": "没有这个 .py"}
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",
+           "PYTHONDONTWRITEBYTECODE": "1"}
+    t0 = time.perf_counter()
+    try:
+        p = subprocess.run(
+            [sys.executable, str(HERE / "run_sol.py"), f.name],
+            cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+            timeout=RUN_TIMEOUT,
+        )
+        code, out, err, timed_out = p.returncode, p.stdout, p.stderr, False
+    except subprocess.TimeoutExpired as e:
+        code, out, err, timed_out = None, e.stdout or b"", e.stderr or b"", True
+    ms = round((time.perf_counter() - t0) * 1000)
+
+    def dec(b: bytes) -> str:
+        s = b.decode("utf-8", errors="replace")
+        return s if len(s) <= RUN_OUT_CAP else s[:RUN_OUT_CAP] + "\n… (输出太长, 截断了)"
+
+    return {"ok": True, "code": code, "timeout": timed_out, "ms": ms,
+            "stdout": dec(out), "stderr": dec(err)}
 
 
 def struct_slug(name: str) -> str:
@@ -1238,6 +1276,23 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length", 0))
         return json.loads(self.rfile.read(n) or b"{}")
 
+    def _local_json_request(self) -> bool:
+        """「▶ 运行」会执行代码, 只放行本机看板页面发来的请求:
+        - Content-Type 必须是 JSON: 别的网站跨域发 JSON 要先过预检(OPTIONS), 这里不应答, 浏览器就拦了
+        - Host 必须是 localhost / 127.0.0.1: 挡 DNS rebinding
+        - 带 Origin 的话也必须是本机(Vite 开发服务器 5173 也算)"""
+        local = re.compile(r"^(localhost|127\.0\.0\.1)(:\d+)?$")
+        if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+            return False
+        if not local.match(self.headers.get("Host") or ""):
+            return False
+        origin = self.headers.get("Origin")
+        if origin is not None:
+            m = re.match(r"^https?://([^/]+)$", origin)
+            if not m or not local.match(m.group(1)):
+                return False
+        return True
+
     def _static(self, path):
         """前端产物: dashboard/web/dist/ (tracker/ 目录下 `npm run build` 生成)。只认 dist 里面的文件。"""
         if not (WEB_DIST / "index.html").is_file():
@@ -1340,6 +1395,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, card_comments.delete(str(body.get("cid") or "")))
             return self._send(200, card_comments.add(body.get("deck"), body.get("id"),
                                                      str(body.get("title") or ""), body.get("text", "")))
+        m = re.match(r"^/api/problems/(\d+)/run$", path)
+        if m:
+            if not self._local_json_request():
+                return self._send(403, {"ok": False, "error": "只接受本机看板发来的请求"})
+            res = run_solution(int(m.group(1)), str(self._body_json().get("name") or ""))
+            return self._send(200, res) if res else self._send(404, {"ok": False, "error": "not found"})
         m = re.match(r"^/api/review/(\d+)$", path)
         if m:
             pid = int(m.group(1))

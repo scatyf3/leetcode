@@ -6,6 +6,9 @@
 和「专题熟练度」（每个 pattern 组各档几道，熟 = L0–L2.5；点一行跳到那组的题）。
 其余（题目 / 攻坚 · Mock / 专题）折起来。
 点题卡打开详情：左边 `*.py` 解法，右边可编辑的笔记（保存回磁盘）。
+代码 tab 上的「▶ 运行」（Ctrl+Enter）会先存盘，再在题目文件夹里跑 `python <文件>`（20 秒超时），输出贴在代码下面 ——
+自测写在文件末尾的 `if __name__ == "__main__":` 里；`List` / `Optional` / `ListNode` / `TreeNode` 不 import 也能用（`run_sol.py` 兜底）。
+这个接口会执行代码，所以只接受本机页面发的 JSON 请求（查 Host / Origin / Content-Type），只读站上按钮是藏掉的。
 
 页面上不放说明文字 —— 口径 / 定义都在悬停提示（`title`）和下面这份 README 里。
 
@@ -57,6 +60,7 @@ syntax/state.json      ← 语法卡的 FSRS 调度状态(按卡 id 索引, git 
 
 dashboard/
   server.py      ← 标准库 http + sqlite 索引 + API
+  run_sol.py     ← 「▶ 运行」的启动器: 往 builtins 塞 List / ListNode 等, 再按 __main__ 跑解法文件
   scaffold.py    ← 题号/题名 → 抓题面 + 建空题目文件夹（TODO 加条目时自动调）
   fetch_desc.py  ← 批量补抓已有文件夹的 problem.html
   save_chat.py   ← Claude Code 会话 → 各题 chat.md（按「用户报题名 / 贴代码」切段；重跑幂等，-n 预览，-s/-p 手动指派）

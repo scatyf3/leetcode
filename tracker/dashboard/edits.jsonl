@@ -934,3 +934,10 @@
 {"ts": 1796325848, "date": "2026-12-03", "id": 92, "field": "exists", "from": null, "to": true}
 {"ts": 1796327747, "date": "2026-12-03", "id": 92, "field": "familiarity", "from": null, "to": 3}
 {"ts": 1796327764, "date": "2026-12-03", "id": 61, "field": "exists", "from": null, "to": true}
+{"ts": 1796333737, "date": "2026-12-03", "id": 61, "field": "familiarity", "from": null, "to": 3}
+{"ts": 1796335561, "date": "2026-12-03", "id": 790, "field": "familiarity", "from": 4, "to": 3.5}
+{"ts": 1796335562, "date": "2026-12-03", "id": 790, "field": "familiarity", "from": 3.5, "to": 3}
+{"ts": 1796339673, "date": "2026-12-03", "id": 64, "field": "familiarity", "from": 1, "to": 3.5}
+{"ts": 1796339683, "date": "2026-12-03", "id": 64, "field": "familiarity", "from": 3.5, "to": 2}
+{"ts": 1796339689, "date": "2026-12-03", "id": 64, "field": "familiarity", "from": 2, "to": 1}
+{"ts": 1796339694, "date": "2026-12-03", "id": 100001, "field": "familiarity", "from": null, "to": 3.5}

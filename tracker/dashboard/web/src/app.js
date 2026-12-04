@@ -300,6 +300,12 @@ const EMPTY_SOL = {
 
 // item 能不能编辑: 题面(html)和占位提示不行, 真实 .py 文件才行
 const editableSol = (it) => !!it && it.html === undefined && !it.readonly;
+const runnableSol = (it) => editableSol(it) && it.name.endsWith('.py');
+// ▶ 运行 跑哪个: 当前 tab 是 .py 就跑它; 停在题面 / 可视化上时跑第一个 .py(会先切过去)
+function runTarget() {
+  if (runnableSol(SOL_ITEMS[activeSol])) return activeSol;
+  return SOL_ITEMS.findIndex(runnableSol);
+}
 
 function buildSolTabs(d) {
   // 题面(如果抓过)排在解法前面, 当成第 0 个 tab
@@ -313,6 +319,7 @@ function buildSolTabs(d) {
   ];
   SOL_EDITING = false;                       // 换题时不要把上一题的编辑态带过来
   $('#sol-msg').textContent = '';
+  $('#sol-out').classList.add('hidden');     // 上一题的运行输出也别带过来
   renderSolTabs(0);
 }
 
@@ -339,7 +346,8 @@ function selectSol(i) {
 function showItem(item) {
   // 题面是 HTML, 得渲染; 代码是纯文本, 走高亮器塞进 <pre>
   const desc = $('#sol-desc'), code = $('#sol-code');
-  $('#sol-edit').classList.add('hidden');
+  $('#sol-edit-wrap').classList.add('hidden');
+  $('#sol-run').classList.toggle('hidden', runTarget() < 0);
   desc.classList.toggle('viz', item.viz !== undefined);
   if (item.viz !== undefined) {
     // viz.html 自带脚本, 关进 sandbox iframe(不给 same-origin, 碰不到看板的 DOM / API);
@@ -397,11 +405,12 @@ function enterSolEdit() {
   if (!editableSol(item)) return;            // 题面 / 占位提示不给编辑
   SOL_EDITING = true;
   $('#sol-edit').value = item.content;
+  renderHl();
   $('#sol-code').classList.add('hidden');
   $('#sol-desc').classList.add('hidden');
-  $('#sol-edit').classList.remove('hidden');
+  $('#sol-edit-wrap').classList.remove('hidden');
   $('#sol-save').classList.remove('hidden');
-  $('#sol-mode').textContent = '编辑中 · Ctrl+S 保存';
+  $('#sol-mode').textContent = '编辑中 · 停手 1 秒自动保存';
   $('#sol-edit').focus();
 }
 
@@ -412,14 +421,22 @@ function exitSolEdit(save) {
   // saveSol 会同步更新 item.content, 所以下面的 showItem 渲染的是新内容
   if (save && editableSol(item) && v !== item.content) saveSol(v);
   SOL_EDITING = false;
-  $('#sol-edit').classList.add('hidden');
+  $('#sol-edit-wrap').classList.add('hidden');
   $('#sol-save').classList.add('hidden');
   if (item) showItem(item);
 }
 
-async function saveSol(content) {
+// 点开代码区会触发 blur -> 存盘(不 await); ▶ 运行 要等这次存完再跑, 所以把它记下来
+let SOL_SAVE_P = Promise.resolve(true);
+function saveSol(content, okMsg) {
+  clearTimeout(SOL_AUTOSAVE_T);              // 这次就是最新内容了, 等着的自动保存不用再跑
+  SOL_SAVE_P = doSaveSol(content, okMsg);
+  return SOL_SAVE_P;
+}
+
+async function doSaveSol(content, okMsg = '已保存 ✓') {
   const item = SOL_ITEMS[activeSol];
-  if (!editableSol(item)) return;
+  if (!editableSol(item)) return false;
   const isNew = !CURRENT.solutions.some((x) => x.name === item.name);
   item.content = content;                    // 先同步改本地, 渲染不用等网络
   const r = await fetch(
@@ -427,10 +444,75 @@ async function saveSol(content) {
     { method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content }) }
   );
-  if (!(await r.json()).ok) { flashSol('文件名不合法 ✗'); return; }
+  if (!(await r.json()).ok) { flashSol('文件名不合法 ✗'); return false; }
   if (isNew) CURRENT.solutions.push({ name: item.name, content });
   else CURRENT.solutions.find((x) => x.name === item.name).content = content;
-  flashSol('已保存 ✓');
+  flashSol(okMsg);
+  return true;
+}
+
+// ---- ▶ 运行: 存盘 -> server 在题目文件夹里跑 python <file> -> 输出贴在代码下面 ----
+// 跑的是整个文件, 所以自测写在文件末尾的 if __name__ == "__main__": 里(对拍 / assert / print)。
+// List / Optional / ListNode / TreeNode 没 import 也能跑, 见 dashboard/run_sol.py。
+let SOL_RUNNING = false;
+
+async function runSol() {
+  if (SOL_RUNNING) return;
+  const t = runTarget();
+  if (t < 0) return;
+  if (t !== activeSol) selectSol(t);
+  const item = SOL_ITEMS[activeSol];
+  const onDisk = CURRENT.solutions.some((x) => x.name === item.name);
+  const ok = SOL_EDITING && ($('#sol-edit').value !== item.content || !onDisk)
+    ? await saveSol($('#sol-edit').value)
+    : await SOL_SAVE_P;
+  if (!ok && !CURRENT.solutions.some((x) => x.name === item.name)) return;
+
+  const pid = CURRENT.id, btn = $('#sol-run');
+  SOL_RUNNING = true;
+  btn.disabled = true;
+  btn.textContent = '运行中…';
+  $('#sol-out').classList.remove('hidden');
+  const status = $('#sol-out-status'), text = $('#sol-out-text');
+  status.className = '';
+  status.textContent = `python ${item.name} …`;
+  text.innerHTML = '';
+  let res;
+  try {
+    const r = await fetch(`/api/problems/${pid}/run`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: item.name }),
+    });
+    res = await r.json();
+  } catch (e) {
+    res = { ok: false, error: `请求失败: ${e}` };
+  } finally {
+    SOL_RUNNING = false;
+    btn.disabled = false;
+    btn.textContent = '▶ 运行';
+  }
+  if (!CURRENT || CURRENT.id !== pid) return;   // 跑的时候换题了, 结果作废
+  showRunResult(item.name, res);
+}
+
+function showRunResult(name, res) {
+  const status = $('#sol-out-status'), text = $('#sol-out-text');
+  if (!res.ok) {
+    status.className = 'fail';
+    status.textContent = `✗ ${res.error || '运行失败'}`;
+    text.innerHTML = '';
+    return;
+  }
+  const pass = !res.timeout && res.code === 0;
+  status.className = pass ? 'pass' : 'fail';
+  status.textContent = res.timeout
+    ? `⏱ ${name} 超时，已被杀掉 (${(res.ms / 1000).toFixed(1)} s)`
+    : `${pass ? '✓' : '✗'} ${name} · 退出码 ${res.code} · ${res.ms} ms`;
+  const out = esc(res.stdout) + (res.stderr ? `<span class="err">${esc(res.stderr)}</span>` : '');
+  text.innerHTML = out || (pass
+    ? '<span class="hint">(没有输出 —— 在文件末尾写 if __name__ == "__main__": 加几个 assert / print)</span>'
+    : '');
+  text.scrollTop = text.scrollHeight;          // 报错的 traceback 在最后, 直接滚到底
 }
 
 function flashSol(msg) {
@@ -472,6 +554,61 @@ function newSolution() {
   });
 }
 
+// 代码 textarea 里的最小编辑器行为: Tab 插 4 个空格, Shift+Tab 去缩进, 回车保留缩进(行尾 ':' 再多缩 4)。
+// 走 execCommand('insertText') 而不是直接改 value, 这样 Ctrl+Z 还能撤销。
+function codeKeys(e) {
+  const ta = e.target;
+  if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    e.preventDefault();
+    const { selectionStart: a, selectionEnd: b, value: v } = ta;
+    if (!e.shiftKey && a === b) { document.execCommand('insertText', false, '    '); return; }
+    // 有选区 / Shift+Tab: 把涉及的整行一起缩进或去缩进
+    const lineStart = v.lastIndexOf('\n', a - 1) + 1;
+    const lineEnd = v.indexOf('\n', b > a && v[b - 1] === '\n' ? b - 1 : b);
+    const end = lineEnd < 0 ? v.length : lineEnd;
+    const out = v.slice(lineStart, end).split('\n')
+      .map((l) => (e.shiftKey ? l.replace(/^ {1,4}/, '') : '    ' + l)).join('\n');
+    ta.setSelectionRange(lineStart, end);
+    document.execCommand('insertText', false, out);
+    ta.setSelectionRange(lineStart, lineStart + out.length);
+    return;
+  }
+  if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.isComposing) {
+    const { selectionStart: a, value: v } = ta;
+    const line = v.slice(v.lastIndexOf('\n', a - 1) + 1, a);
+    let indent = line.match(/^[ \t]*/)[0];
+    if (/:\s*(#.*)?$/.test(line)) indent += '    ';
+    e.preventDefault();
+    document.execCommand('insertText', false, '\n' + indent);
+  }
+}
+
+// 编辑态高亮: 每次输入重画底下那层 <pre>, 滚动跟着 textarea 走。
+// 末尾补一个空格: textarea 最后一行是空行时 <pre> 也得有那一行的高度, 不然滚到底会差一行。
+// 自动保存: 停手 1 秒存一次。只在编辑态, 存的是当前 tab; 退出编辑 / 切 tab 时那边会自己存, 这里先撤掉计时器
+let SOL_AUTOSAVE_T = null;
+function scheduleSolAutosave() {
+  clearTimeout(SOL_AUTOSAVE_T);
+  const idx = activeSol;
+  SOL_AUTOSAVE_T = setTimeout(() => {
+    SOL_AUTOSAVE_T = null;
+    if (!SOL_EDITING || activeSol !== idx) return;
+    const item = SOL_ITEMS[idx], v = $('#sol-edit').value;
+    if (editableSol(item) && v !== item.content) saveSol(v, '已自动保存 ✓');
+  }, 1000);
+}
+
+function renderHl() {
+  const ta = $('#sol-edit');
+  $('#sol-hl').firstChild.innerHTML = highlightPython(ta.value) + ' ';
+  syncHl();
+}
+function syncHl() {
+  const ta = $('#sol-edit'), hl = $('#sol-hl');
+  hl.scrollTop = ta.scrollTop;
+  hl.scrollLeft = ta.scrollLeft;
+}
+
 async function saveNote() {
   const content = $('#note-edit').value;
   await fetch(`/api/problems/${CURRENT.id}/note`, {
@@ -483,7 +620,40 @@ async function saveNote() {
   setTimeout(() => ($('#note-msg').textContent = ''), 1500);
 }
 
-function closeDetail() { $('#overlay').classList.add('hidden'); CURRENT = null; }
+function closeDetail() { setSolving(false); $('#overlay').classList.add('hidden'); CURRENT = null; }
+
+// ---- ⛶ 解题模式: 浮层铺满, 左题面右代码(直接进编辑), Esc 先退编辑再退解题 ----
+let SOLVING = false;
+
+function setSolving(on) {
+  if (on === SOLVING) return;
+  if (!on) exitSolEdit(true);
+  SOLVING = on;
+  $('#overlay').classList.toggle('solving', on);
+  $('#d-solve').classList.toggle('on', on);
+  $('#d-solve').textContent = on ? '退出解题' : '⛶ 解题';
+  if (!on) return;
+  $('#solve-desc').innerHTML = CURRENT.description
+    || '<p class="hint">(没抓到题面 —— 可以跑 dashboard/fetch_desc.py 补)</p>';
+  $('#solve-desc').scrollTop = 0;
+  // 右边切到第一个 .py 直接进编辑; 一个都没有就开一个 sol.py(第一次保存才落盘)
+  let t = SOL_ITEMS.findIndex(runnableSol);
+  if (t < 0) {
+    SOL_ITEMS.push({ name: 'sol.py', content: '' });
+    renderSolTabs(SOL_ITEMS.length - 1);
+    t = SOL_ITEMS.length - 1;
+  } else {
+    selectSol(t);
+  }
+  enterSolEdit();
+  // 光标放到「# your code here」那行末尾(模板里解法留空的地方), 没有就放开头; 滚到它附近
+  const ta = $('#sol-edit'), v = ta.value, hit = v.indexOf('# your code here');
+  const pos = hit < 0 ? 0 : (v.indexOf('\n', hit) < 0 ? v.length : v.indexOf('\n', hit));
+  ta.setSelectionRange(pos, pos);
+  const line = v.slice(0, pos).split('\n').length - 1;
+  ta.scrollTop = Math.max(0, (line - 6) * (parseFloat(getComputedStyle(ta).lineHeight) || 20));
+  syncHl();
+}
 
 // ---- data-structure trick doc (render-by-default, double-click to edit) ----
 let DOC = null, DOC_EDITING = false;
@@ -2121,7 +2291,23 @@ on('#save-note', 'click', () => { saveNote(); exitEdit(); });
 on('#note-preview', 'dblclick', enterEdit);
 on('#sol-code', 'dblclick', enterSolEdit);
 on('#sol-save', 'click', () => exitSolEdit(true));
-on('#sol-edit', 'blur', () => exitSolEdit(true));  // 点开 = 保存 + 回高亮
+// mousedown 不抢焦点: 编辑中点 ▶ 运行 不会触发 blur 退出编辑, 改完可以接着改
+on('#sol-run', 'mousedown', (e) => e.preventDefault());
+on('#sol-run', 'click', runSol);
+on('#sol-out-close', 'click', () => $('#sol-out').classList.add('hidden'));
+on('#sol-edit', 'blur', () => {
+  // 解题模式下点去左边看题面: 只存盘, 不退出编辑 —— 回来接着写
+  if (SOLVING && SOL_EDITING) {
+    const item = SOL_ITEMS[activeSol], v = $('#sol-edit').value;
+    if (editableSol(item) && v !== item.content) saveSol(v);
+    return;
+  }
+  exitSolEdit(true);                         // 点开 = 保存 + 回高亮
+});
+on('#sol-edit', 'keydown', codeKeys);
+on('#sol-edit', 'input', () => { renderHl(); scheduleSolAutosave(); });
+on('#sol-edit', 'scroll', syncHl);
+on('#d-solve', 'click', () => setSolving(!SOLVING));
 on('#note-edit', 'blur', () => exitEdit(true));   // click away = save + render
 on('#e-difficulty', 'change', autoSaveMeta);
 on('#e-status', 'change', () => { leaveIdea(); autoSaveMeta(); });
@@ -2233,6 +2419,12 @@ document.addEventListener('keydown', (e) => {
       return;
     }
   }
+  // Ctrl+Enter = ▶ 运行 (详情面板开着、这题有 .py 时)
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && CURRENT && !EDITING && runTarget() >= 0) {
+    e.preventDefault();
+    runSol();
+    return;
+  }
   if (e.key === 'Escape') {
     if (!$('#todo-pop').classList.contains('hidden')) { closeTodoPop(); return; }
     if (!$('#paused-pop').classList.contains('hidden')) { closePausedPop(); return; }
@@ -2243,6 +2435,7 @@ document.addEventListener('keydown', (e) => {
     // 从 trick 文档里点题号进来的场景, Esc 一下回到文档, 再一下才关文档。
     if (CURRENT) {
       if (SOL_EDITING) { exitSolEdit(true); return; }
+      if (SOLVING) { setSolving(false); return; }
       EDITING ? exitEdit(true) : closeDetail();
       return;
     }

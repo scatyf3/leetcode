@@ -70,6 +70,7 @@
         <div class="d-head-r">
           <span id="attempt-msg" class="msg"></span>
           <button id="d-attempt" class="attempt-btn"></button>
+          <button id="d-solve" class="attempt-btn" title="全屏解题: 左边题面, 右边写代码 + ▶ 运行 (Esc 退出)">⛶ 解题</button>
           <button id="close" class="icon-btn">✕</button>
         </div>
       </div>
@@ -130,19 +131,35 @@
       </div>
 
       <div class="split">
+        <!-- 解题模式才显示: 左题右 code, 笔记那栏藏起来 -->
+        <section class="pane solve-desc-pane">
+          <div id="solve-desc" class="lc-desc"></div>
+        </section>
         <section class="pane code-pane">
           <div class="sol-head">
             <div id="sol-tabs" class="tabs"></div>
             <div class="sol-tools">
               <span id="sol-mode" class="hint"></span>
               <button id="sol-save" class="hidden">保存 (Ctrl+S)</button>
+              <button id="sol-run" class="hidden" title="存盘后在题目文件夹里跑 python 这个文件 (Ctrl+Enter)">▶ 运行</button>
               <span id="sol-msg" class="msg"></span>
             </div>
           </div>
-          <textarea id="sol-edit" class="hidden" spellcheck="false"
-            placeholder="写解法… Ctrl+S 保存，Esc / 点开返回高亮视图"></textarea>
+          <!-- 编辑态也要高亮: 透明文字的 textarea 叠在高亮好的 <pre> 上面, 滚动同步(见 app.js syncHl) -->
+          <div id="sol-edit-wrap" class="hidden">
+            <pre id="sol-hl" aria-hidden="true"><code></code></pre>
+            <textarea id="sol-edit" spellcheck="false"
+              placeholder="写解法… Ctrl+S 保存，Esc / 点开返回高亮视图"></textarea>
+          </div>
           <pre id="sol-code"><code></code></pre>
           <div id="sol-desc" class="lc-desc hidden"></div>
+          <div id="sol-out" class="hidden">
+            <div class="sol-out-head">
+              <span id="sol-out-status"></span>
+              <button id="sol-out-close" title="收起">✕</button>
+            </div>
+            <pre id="sol-out-text"></pre>
+          </div>
         </section>
         <section class="pane note-pane">
           <div class="note-head">
