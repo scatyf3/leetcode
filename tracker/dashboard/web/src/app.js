@@ -313,8 +313,9 @@ function buildSolTabs(d) {
   SOL_ITEMS = [
     ...(d.description ? [{ name: '📄 题目', html: d.description }] : []),
     ...(d.viz ? [{ name: '🎞 可视化', viz: d.viz, readonly: true }] : []),
-    // 和 Claude 讨论这题的记录(chat.md, dashboard/save_chat.py 导出), 渲染成气泡
-    ...(d.chat ? [{ name: '💬 讨论', chat: d.chat, readonly: true }] : []),
+    // 和 Claude 讨论这题的记录(chat.md), 渲染成气泡; 本地看板底下还有输入框能接着问,
+    // 所以没记录也给这个 tab(只读站没有输入框, 没记录就不显示)
+    ...(d.chat || !isReadOnly() ? [{ name: '💬 讨论', chat: d.chat, readonly: true }] : []),
     ...d.solutions,
   ];
   SOL_EDITING = false;                       // 换题时不要把上一题的编辑态带过来
@@ -347,6 +348,7 @@ function showItem(item) {
   // 题面是 HTML, 得渲染; 代码是纯文本, 走高亮器塞进 <pre>
   const desc = $('#sol-desc'), code = $('#sol-code');
   $('#sol-edit-wrap').classList.add('hidden');
+  $('#chat-box').classList.toggle('hidden', item.chat === undefined || isReadOnly());
   $('#sol-run').classList.toggle('hidden', runTarget() < 0);
   desc.classList.toggle('viz', item.viz !== undefined);
   if (item.viz !== undefined) {
@@ -360,8 +362,10 @@ function showItem(item) {
     return;
   }
   if (item.chat !== undefined) {
-    desc.innerHTML = renderChat(item.chat);
-    desc.scrollTop = 0;
+    desc.innerHTML = item.chat ? renderChat(item.chat)
+      : '<p class="hint">还没和 Claude 聊过这题 —— 在下面问。</p>';
+    desc.scrollTop = desc.scrollHeight;       // 最新一段在最底下
+    chatStatus();
     desc.classList.remove('hidden');
     code.classList.add('hidden');
     $('#sol-mode').textContent = '';
@@ -398,6 +402,92 @@ function renderChat(src) {
           <div class="chat-body note-preview">${md(b.text)}</div>
         </div>`).join('')}
     </details>`).join('');
+}
+
+// ---- 💬 讨论里直接问 Claude: POST /api/problems/<id>/chat, 回的是 SSE(server 起 claude -p) ----
+// 会话 id 按题记在内存里, 同一题接着问就 --resume 那一轮; 「新会话」清掉。刷新页面 = 全部新会话。
+const CHAT_SESS = new Map();
+let CHAT_BUSY = false;
+
+function chatStatus(s) {
+  if (s === undefined) {
+    const sid = CURRENT && CHAT_SESS.get(CURRENT.id);
+    s = sid ? `接着会话 ${sid.slice(0, 8)}` : '新会话';
+  }
+  $('#chat-status').textContent = s;
+}
+
+async function sendChat() {
+  const inp = $('#chat-input');
+  const text = inp.value.trim();
+  if (!text || CHAT_BUSY || !CURRENT) return;
+  const pid = CURRENT.id, item = SOL_ITEMS[activeSol];
+  const visible = () => CURRENT && CURRENT.id === pid && SOL_ITEMS[activeSol] === item;
+  CHAT_BUSY = true;
+  inp.value = '';
+  $('#chat-send').disabled = true;
+  chatStatus('Claude 在想…');
+
+  // 先把这一问 + 一个空的回答气泡挂在记录末尾, 回字时只重画回答那个气泡
+  const desc = $('#sol-desc');
+  if (!item.chat) desc.innerHTML = '';
+  const live = document.createElement('div');
+  live.innerHTML = `
+    <div class="chat-msg chat-me"><div class="chat-who">🧑 我</div>
+      <div class="chat-body note-preview">${md(text)}</div></div>
+    <div class="chat-msg chat-bot"><div class="chat-who">🤖 Claude</div>
+      <div class="chat-body note-preview"><span class="chat-typing">…</span></div></div>`;
+  desc.appendChild(live);
+  desc.scrollTop = desc.scrollHeight;
+  const bubble = live.querySelector('.chat-bot .chat-body');
+  let acc = '', err = '', raf = 0;
+  const paint = () => {
+    raf = 0;
+    if (!bubble.isConnected) return;              // 切走了
+    const stick = desc.scrollHeight - desc.scrollTop - desc.clientHeight < 60;
+    bubble.innerHTML = (acc ? md(acc) : '<span class="chat-typing">…</span>') +
+      (err ? `<div class="chat-err">${esc(err)}</div>` : '');
+    if (stick) desc.scrollTop = desc.scrollHeight;
+  };
+  const handle = (ev) => {
+    if (ev.t === 'session') CHAT_SESS.set(pid, ev.id);
+    else if (ev.t === 'text') { acc += ev.s; raf ||= requestAnimationFrame(paint); }
+    else if (ev.t === 'tool') { if (visible()) chatStatus(`🔧 ${ev.name} ${ev.arg}`); }
+    else if (ev.t === 'error') { err = ev.s; paint(); }
+    else if (ev.t === 'done' && ev.chat) {
+      item.chat = ev.chat;                         // 落盘后的 chat.md, 整段重画(气泡换成正式记录)
+      if (CURRENT && CURRENT.id === pid) CURRENT.chat = ev.chat;
+      if (visible() && !err) showItem(item);
+    }
+  };
+  try {
+    const r = await fetch(`/api/problems/${pid}/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text, session: CHAT_SESS.get(pid) || null }),
+    });
+    if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
+    const reader = r.body.getReader(), dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 2);
+        if (line.startsWith('data: ')) handle(JSON.parse(line.slice(6)));
+      }
+    }
+  } catch (e) {
+    err = `请求失败: ${e.message}`;
+    paint();
+  } finally {
+    CHAT_BUSY = false;
+    $('#chat-send').disabled = false;
+    if (visible()) chatStatus();
+  }
 }
 
 function enterSolEdit() {
@@ -2407,6 +2497,14 @@ on('#sol-save', 'click', () => exitSolEdit(true));
 on('#sol-run', 'mousedown', (e) => e.preventDefault());
 on('#sol-run', 'click', runSol);
 on('#sol-out-close', 'click', () => $('#sol-out').classList.add('hidden'));
+on('#chat-send', 'click', sendChat);
+on('#chat-new', 'click', () => { if (CURRENT) CHAT_SESS.delete(CURRENT.id); chatStatus(); $('#chat-input').focus(); });
+on('#chat-input', 'keydown', (e) => {
+  // 输入法选词时的 Enter 不算; Enter 一律不往上冒, 免得全局的 Ctrl+Enter(▶ 运行)接走
+  if (e.key !== 'Enter' || e.isComposing) return;
+  e.stopPropagation();
+  if (!e.shiftKey) { e.preventDefault(); sendChat(); }
+});
 on('#sol-edit', 'blur', () => {
   // 解题模式下点去左边看题面: 只存盘, 不退出编辑 —— 回来接着写
   if (SOLVING && SOL_EDITING) {

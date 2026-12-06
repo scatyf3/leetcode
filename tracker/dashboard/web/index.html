@@ -153,6 +153,16 @@
           </div>
           <pre id="sol-code"><code></code></pre>
           <div id="sol-desc" class="lc-desc hidden"></div>
+          <!-- 💬 讨论 tab 底下的输入框: 走 server 起 claude -p, 流式回字, 聊完写进 chat.md -->
+          <div id="chat-box" class="hidden">
+            <textarea id="chat-input" rows="2" spellcheck="false"
+              placeholder="问 Claude（它能读这题的文件、跑 python）… Enter 发送，Shift+Enter 换行"></textarea>
+            <div class="chat-tools">
+              <span id="chat-status" class="hint"></span>
+              <button id="chat-new" title="下一条消息开一个新会话，不带之前的上下文">新会话</button>
+              <button id="chat-send">发送</button>
+            </div>
+          </div>
           <div id="sol-out" class="hidden">
             <div class="sol-out-head">
               <span id="sol-out-status"></span>

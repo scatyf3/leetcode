@@ -21,6 +21,7 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -35,6 +36,7 @@ import fsrs              # FSRS-6 调度算法(见 dashboard/fsrs.py)
 import scaffold          # 题号/题名 -> 建题目文件夹(见 dashboard/scaffold.py)
 import syntax            # 第二个牌组: 语法卡(见 dashboard/syntax.py)
 import card_comments     # 复习时给 agent 留的卡片批注(见 dashboard/card_comments.py)
+import save_chat        # Claude Code 会话 -> 题目文件夹的 chat.md(见 dashboard/save_chat.py)
 import inbox             # 手机上(只读站 + GitHub token)的复习记录, 经 data 分支落回来(见 dashboard/inbox.py)
 
 HERE = Path(__file__).resolve().parent
@@ -359,6 +361,128 @@ def run_solution(pid: int, name: str) -> dict | None:
 
     return {"ok": True, "code": code, "timeout": timed_out, "ms": ms,
             "stdout": dec(out), "stderr": dec(err)}
+
+
+# ---- 💬 讨论 tab 里直接问 Claude: 调本机的 Claude Code (`claude -p`), 用它现有的登录和额度 ----
+# 在 leetcode/ 根目录跑: .claude/skills(面试官模式等) 和 auto-memory 都挂在这个项目上,
+# 会话也记在 ~/.claude/projects/<这个项目>/ 下 —— save_chat.py 扫的就是那儿, 两边写出来的 key 一致。
+CLAUDE_BIN = shutil.which("claude")
+WORKSPACE = REPO.parent
+CHAT_TIMEOUT = 600                       # 秒; 一轮回答(含它自己读文件 / 跑对拍)最多这么久
+CHAT_TOOLS = "Read,Grep,Glob,Skill,Bash"  # 只开这几个内置工具, MCP 一律不加载
+# 自动放行的: 读文件 + 跑 python(面试官模式要写暴力解对拍)。别的 Bash 命令在 -p 里直接被拒
+CHAT_ALLOWED = ["Read", "Grep", "Glob", "Skill", "Bash(python *)", "Bash(python3 *)"]
+SESSION_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+_CHAT_LOCK = threading.Lock()            # chat.md 读改写
+
+
+def chat_system_prompt(pid: int, title: str, folder: str) -> str:
+    return (
+        f"用户在本地 LeetCode 看板的「💬 讨论」tab 里和你聊, 正在看的题是 {pid}. {title}。\n"
+        f"题目文件夹: tracker/{folder}/ —— problem.html 是题面, *.py 是用户的解法, "
+        f"note.md 是笔记, answer.md 是压缩过的思路卡。问到用户的代码 / 思路时先用 Read 看对应文件, 别凭空猜。\n"
+        "回答用中文, 简洁; 讨论代码时沿用用户自己的变量名和写法。"
+        "用户要求面试官模式 / hint 时按 interviewer skill 来。你在这里只能读文件和跑 python, 不能改用户的文件。"
+    )
+
+
+def _tool_arg(name: str, inp: dict) -> str:
+    """工具调用在气泡里显示成一行, 挑最能说明它在干嘛的那个参数"""
+    for k in ("file_path", "pattern", "skill", "command", "path"):
+        if inp.get(k):
+            v = str(inp[k]).replace(str(WORKSPACE) + os.sep, "")
+            return v if len(v) <= 120 else v[:117] + "…"
+    return ""
+
+
+def save_chat_session(folder: Path, sid: str) -> str:
+    """把 Claude Code 记下的这个会话(全部轮次)写进题目文件夹的 chat.md, 返回新的 chat.md。
+    key 和 save_chat.py 的算法一样(会话前 8 位 / 第一条用户消息前 8 位), 以后重跑 save_chat 也是原地替换。"""
+    f = folder / "chat.md"
+    hits = list((Path.home() / ".claude" / "projects").glob(f"*/{sid}.jsonl"))
+    if hits:
+        ts = save_chat.turns(hits[0])
+        first = next((t for t in ts if t[0] == "user"), None)
+        if first and any(t[0] == "bot" for t in ts):
+            key, day = f"{sid[:8]}/{first[2][:8]}", first[3][:10]
+            with _CHAT_LOCK:
+                save_chat.merge(f, {key: (day, save_chat.render(key, day, ts))})
+    return f.read_text(encoding="utf-8", errors="replace") if f.exists() else ""
+
+
+def chat_stream(pid: int, message: str, session: str | None, emit):
+    """跑一轮 `claude -p`, 边出字边 emit({t: text|tool|session|error|done, ...})。
+    emit 抛 OSError(浏览器那头关了)就杀掉进程。"""
+    with db() as con:
+        r = con.execute("SELECT title, folder FROM problems WHERE id=?", (pid,)).fetchone()
+    if not r:
+        return emit({"t": "error", "s": "没有这道题"})
+    if not CLAUDE_BIN:
+        return emit({"t": "error", "s": "PATH 里找不到 claude —— 先装 Claude Code 并登录一次"})
+    cmd = [CLAUDE_BIN, "-p", "--output-format", "stream-json", "--include-partial-messages",
+           "--verbose", "--tools", CHAT_TOOLS, "--strict-mcp-config",
+           "--allowedTools", ",".join(CHAT_ALLOWED),
+           "--append-system-prompt", chat_system_prompt(pid, r["title"], r["folder"])]
+    if session:
+        cmd += ["--resume", session]
+    # 消息走 stdin, 不拼进命令行: 免得 Windows 上引号 / 换行转义出岔子
+    proc = subprocess.Popen(cmd, cwd=WORKSPACE, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE)
+    err_lines = []
+    threading.Thread(target=lambda: err_lines.extend(proc.stderr), daemon=True).start()
+    timed_out = threading.Event()
+
+    def kill_on_timeout():
+        timed_out.set()
+        proc.kill()
+    watchdog = threading.Timer(CHAT_TIMEOUT, kill_on_timeout)
+    watchdog.start()
+    sid, said, failed = session, False, None
+    try:
+        proc.stdin.write(message.encode("utf-8"))
+        proc.stdin.close()
+        for line in proc.stdout:
+            try:
+                o = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if o.get("session_id") and o["session_id"] != sid:
+                sid = o["session_id"]
+                emit({"t": "session", "id": sid})
+            if o.get("parent_tool_use_id"):          # 子 agent 内部的流, 不往气泡里刷
+                continue
+            typ = o.get("type")
+            if typ == "stream_event":
+                ev = o.get("event") or {}
+                if ev.get("type") == "content_block_start" and \
+                        (ev.get("content_block") or {}).get("type") == "text" and said:
+                    emit({"t": "text", "s": "\n\n"})  # 工具调用前后的两段话分开
+                elif ev.get("type") == "content_block_delta" and \
+                        (ev.get("delta") or {}).get("type") == "text_delta":
+                    emit({"t": "text", "s": ev["delta"]["text"]})
+                    said = True
+            elif typ == "assistant":
+                for b in (o.get("message") or {}).get("content") or []:
+                    if b.get("type") == "tool_use":
+                        emit({"t": "tool", "name": b.get("name", ""),
+                              "arg": _tool_arg(b.get("name", ""), b.get("input") or {})})
+            elif typ == "result" and o.get("is_error"):
+                failed = o.get("result") or o.get("subtype") or "出错了"
+        proc.wait()
+    except OSError:
+        proc.kill()
+        return
+    finally:
+        watchdog.cancel()
+    if timed_out.is_set():
+        failed = f"超过 {CHAT_TIMEOUT} 秒, 已终止"
+    elif proc.returncode != 0 and not failed:
+        tail = b"".join(err_lines[-5:]).decode("utf-8", errors="replace").strip()
+        failed = tail or f"claude 退出码 {proc.returncode}"
+    if failed:
+        emit({"t": "error", "s": str(failed)[:2000]})
+    chat = save_chat_session(REPO / r["folder"], sid) if sid else ""
+    emit({"t": "done", "session": sid, "chat": chat})
 
 
 def struct_slug(name: str) -> str:
@@ -1572,6 +1696,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"ok": False, "error": "rating 必须是 1..4"})
             res = syntax_review(cid, rating)
             return self._send(200, res) if res else self._send(404, {"ok": False, "error": "没这张卡"})
+        m = re.match(r"^/api/problems/(\d+)/chat$", path)
+        if m:
+            # 「💬 讨论」里问 Claude: SSE 流式回字。会起 claude 进程(能读文件、跑 python), 只给本机页面用
+            if not self._local_json_request():
+                return self._send(403, {"error": "local only"})
+            body = self._body_json()
+            msg = str(body.get("message") or "").strip()
+            sess = body.get("session") or None
+            if not msg or (sess and not SESSION_RE.match(str(sess))):
+                return self._send(400, {"error": "bad request"})
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+
+            def emit(o):
+                self.wfile.write(f"data: {json.dumps(o, ensure_ascii=False)}\n\n".encode("utf-8"))
+                self.wfile.flush()
+            try:
+                chat_stream(int(m.group(1)), msg, sess, emit)
+            except OSError:
+                pass                                 # 浏览器那头断了
+            return
         if path == "/api/problems":
             # 给题号或题名, 拉题面 + 建空 sol.py/note.md, 然后立刻进索引表
             try:

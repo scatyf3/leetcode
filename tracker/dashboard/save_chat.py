@@ -32,7 +32,9 @@ from pathlib import Path
 DASH = Path(__file__).resolve().parent
 TRACKER = DASH.parent
 REPO = TRACKER.parent
-SESS_DIR = Path.home() / ".claude" / "projects" / ("-" + str(REPO).strip("/").replace("/", "-").replace(" ", "-"))
+# Claude Code 把项目路径里所有非字母数字的字符换成 "-" 当目录名:
+#   /Users/x/leetcode -> -Users-x-leetcode,  C:\Users\x\leetcode -> C--Users-x-leetcode (Windows 不分大小写)
+SESS_DIR = Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(REPO))
 CHAT_FILE = "chat.md"
 
 USER_H, BOT_H = "#### 🧑 我", "#### 🤖 Claude"

@@ -28,3 +28,7 @@ node_modules/
 # blog (VitePress) 构建产物和缓存
 blog/docs/.vitepress/dist/
 blog/docs/.vitepress/cache/
+
+# 桌面启动器 (tracker/app.py) 的打包产物和 server 日志 —— exe 本地 pyinstaller 现打, 不进 git
+tracker/*.exe
+**/dashboard/server.log

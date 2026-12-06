@@ -47,7 +47,10 @@ npm run typecheck            # vue-tsc
   viz.html       ← 可选：手写的交互可视化（自带样式和脚本），面板左侧多一个「🎞 可视化」tab，sandbox iframe 里跑；
                    深浅色由看板注入到 <html data-theme>
   chat.md        ← 可选：和 Claude 讨论这题的原始记录，面板左侧多一个「💬 讨论」tab（按会话折叠的气泡）。
-                   由 dashboard/save_chat.py 从 ~/.claude/projects/ 下的会话导出；只在本地看板显示，不导出到 Pages
+                   由 dashboard/save_chat.py 从 ~/.claude/projects/ 下的会话导出；只在本地看板显示，不导出到 Pages。
+                   本地看板的「💬 讨论」tab 底下有输入框，直接问 Claude：server 在 leetcode/ 根目录起 `claude -p`
+                   （用本机 Claude Code 的登录和额度，能用 .claude/skills；只开 Read/Grep/Glob/Skill + 跑 python，不能改文件），
+                   SSE 流式回字，每轮结束把整个会话写回 chat.md（key 和 save_chat.py 一致）。同一题接着问会 --resume，「新会话」清掉
   note.md 等     ← 笔记（面板右侧可编辑，Ctrl+S 保存）
 
 ../blog/docs/structures/<结构>.md  ← 该数据结构的通用 trick(点「题目」里的组标题打开)
