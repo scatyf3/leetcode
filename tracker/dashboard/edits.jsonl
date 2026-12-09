@@ -952,3 +952,13 @@
 {"ts": 1796423183, "date": "2026-12-04", "id": 12, "field": "paused", "from": null, "to": "2026-12-04"}
 {"ts": 1796423184, "date": "2026-12-04", "id": 51, "field": "paused", "from": null, "to": "2026-12-04"}
 {"ts": 1796423984, "date": "2026-12-04", "id": 394, "field": "familiarity", "from": 3, "to": 2}
+{"ts": 1796842152, "date": "2026-12-09", "id": 2392, "field": "familiarity", "from": 3, "to": 2}
+{"ts": 1796845340, "date": "2026-12-09", "id": 1004, "field": "exists", "from": null, "to": true}
+{"ts": 1796846427, "date": "2026-12-09", "id": 1004, "field": "familiarity", "from": null, "to": 4}
+{"ts": 1796847446, "date": "2026-12-09", "id": 103, "field": "exists", "from": null, "to": true}
+{"ts": 1796847499, "date": "2026-12-09", "id": 103, "field": "familiarity", "from": null, "to": 3}
+{"ts": 1796850277, "date": "2026-12-09", "id": 433, "field": "exists", "from": null, "to": true}
+{"ts": 1796850287, "date": "2026-12-09", "id": 433, "field": "familiarity", "from": null, "to": 2}
+{"ts": 1796852658, "date": "2026-12-09", "id": 658, "field": "exists", "from": null, "to": true}
+{"ts": 1796852666, "date": "2026-12-09", "id": 658, "field": "familiarity", "from": null, "to": 3.5}
+{"ts": 1796853308, "date": "2026-12-09", "id": 88, "field": "familiarity", "from": 3, "to": 2}
