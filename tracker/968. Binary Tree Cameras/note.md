@@ -1,5 +1,10 @@
 # 968. Binary Tree Cameras
 
+### pass2
+1. edge case单个节点要特判
+2. 这里我知道要写一些状态机，但不知道如何严谨思考，cover掉全部 => 好事啊，有3个state，考虑到左右，就是3x3=9个 state转移表是吗
+
+### pass1
 OA 原题 2(版本存储,每个版本在 cost ≤ t 内重建)的同类题,见 [oa-recap.md](../notes/oa-recap.md)。
 
 ---
