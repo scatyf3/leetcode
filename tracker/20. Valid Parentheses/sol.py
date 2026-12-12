@@ -18,15 +18,14 @@ class Solution:
         for c in s:
             if c in left:
                 stk.append(c)
-            else:
-                if len(stk)==0:              # 栈空却来了右括号,无处可配
+            else: 
+                if len(stk)==0:              # )
                     return False
-                if stk[-1]!=vaild_pair[c]:   # 栈顶不是它对应的左括号 -> 类型错配
+                if stk[-1]!=vaild_pair[c]:   # [}
                     return False
                 else:
-                    stk.pop()                # 配上了,这一对结清
-        # 收尾 edge case:循环结束 != 答案成立。
-        # 还有左括号压在栈里说明它们从没被闭合,例如 "(" 、"((" 、"([" 。
+                    stk.pop()                # ()
+        # (
         if len(stk)!=0:
             return False
         return True
